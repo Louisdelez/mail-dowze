@@ -10,6 +10,7 @@ Mail Dowze est un workspace Cargo. Chaque crate a un seul rôle, et l'interface 
 | `crates/storage` | Base SQLite chiffrée, et mots de passe dans le trousseau du système |
 | `crates/mail` | Connexion aux boîtes (IMAP), synchronisation, envoi (SMTP) |
 | `crates/ui` | Écrans Dioxus |
+| `crates/bridge` | Pont du téléphone : petite app web servie en HTTPS sur le réseau local |
 | `apps/desktop` | Fenêtre native, reliée au moteur mail |
 
 ## Le trajet d'un mail

@@ -144,6 +144,8 @@ pub enum Command {
     MarkRead(Vec<u64>),
     /// Demande à GitHub si une version plus récente existe.
     CheckUpdate,
+    /// Redonne tout le contenu, pour le pont du téléphone qui démarre (voir [`Event::Snapshot`]).
+    Snapshot,
     /// Range ces messages dans les archives de la boîte, ou les remet à la réception.
     Archive(Vec<u64>, bool),
     /// Met ces messages à la corbeille de la boîte.
@@ -179,6 +181,12 @@ pub enum Status {
 pub enum Event {
     /// Contenu déjà présent sur l'ordinateur, au démarrage.
     Ready {
+        accounts: Vec<Address>,
+        preferences: Preferences,
+        messages: Vec<Message>,
+    },
+    /// Réponse à [`Command::Snapshot`] : comme `Ready`, pour le pont du téléphone seulement.
+    Snapshot {
         accounts: Vec<Address>,
         preferences: Preferences,
         messages: Vec<Message>,

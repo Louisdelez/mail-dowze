@@ -84,6 +84,9 @@ pub struct Settings {
     /// Ne pas demander à GitHub si une nouvelle version existe.
     #[serde(default)]
     pub no_update_check: bool,
+    /// Le PC sert l'app au téléphone sur le réseau local.
+    #[serde(default)]
+    pub phone: bool,
 }
 
 /// Une clé de conversation n'est pas un texte : la table s'écrit comme une liste de paires.

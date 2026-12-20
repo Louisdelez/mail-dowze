@@ -341,3 +341,11 @@ label.icon-button:focus-within { outline: 3px solid color-mix(in srgb, var(--acc
 .switch-row input:checked::after { transform: translateX(15px); }
 .switch-row input:focus-visible { outline: 2px solid var(--mine); outline-offset: 2px; }
 .update { font-size: 13.5px; }
+.phone { display: flex; flex-direction: column; gap: 10px; padding: 4px 0 10px; font-size: 13px; }
+.phone .capsule { align-self: flex-start; }
+.qr { align-self: center; width: 180px; height: 180px; padding: 8px; border-radius: 12px; background: #fff; }
+.qr svg { width: 100%; height: 100%; display: block; }
+.pairing-code { align-self: center; font-size: 26px; font-weight: 600; letter-spacing: 5px; font-variant-numeric: tabular-nums; -webkit-user-select: text; user-select: text; }
+.devices { list-style: none; display: flex; flex-direction: column; gap: 4px; }
+.devices small { color: var(--secondary); }
+.destructive-text { color: var(--red); align-self: flex-start; }

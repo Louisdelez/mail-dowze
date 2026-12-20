@@ -5,7 +5,7 @@ use maildowze_core::{
 };
 
 use crate::chrome::DragArea;
-use crate::chrome::WindowChrome;
+use crate::chrome::{PhoneRequest, WindowChrome};
 use crate::format::number;
 use crate::icons::{BACK, BUBBLES, CHECK, CHEVRON, FORWARD, GEAR, Icon, PLUS, ProviderMark, TRAY};
 use crate::state::{Attempt, Pane, State};
@@ -243,10 +243,95 @@ fn Settings() -> Element {
                     None => rsx! {},
                 }
             }
+            if let Some(chrome) = chrome {
+                Switch {
+                    label: "Accès depuis le téléphone",
+                    on: settings.phone,
+                    toggle: move |on| {
+                        change(|s, on| s.phone = on, on);
+                        chrome.phone.call(PhoneRequest::Enable(on));
+                    },
+                }
+                if settings.phone {
+                    Phone { chrome }
+                }
+            }
             Switch {
                 label: "Chercher les nouvelles versions et entreprises vérifiées",
                 on: !settings.no_update_check,
                 toggle: move |on| change(|s, on| s.no_update_check = !on, on),
+            }
+        }
+    }
+}
+
+/// Associer un téléphone : il ouvre l'app servie par ce PC, sur le même réseau.
+#[component]
+fn Phone(chrome: WindowChrome) -> Element {
+    let mut phone = use_signal(|| chrome.phone.call(PhoneRequest::Read));
+    // Le PC démarre le pont un instant après l'activation : on relit son état.
+    use_future(move || async move {
+        for _ in 0..20 {
+            if phone.peek().on || phone.peek().error.is_some() {
+                break;
+            }
+            let pause = document::eval("await new Promise((r) => setTimeout(r, 250)); return true");
+            if pause.join::<bool>().await.is_err() {
+                return;
+            }
+            phone.set(chrome.phone.call(PhoneRequest::Read));
+        }
+    });
+    let state = phone.read().clone();
+    let short_print: String = state.fingerprint.chars().take(11).collect();
+    rsx! {
+        div { class: "phone",
+            if let Some(error) = &state.error {
+                p { class: "error", role: "alert", "{error}" }
+            } else if state.on {
+                p { class: "soft",
+                    "Sur le même Wi-Fi, ouvre "
+                    strong { "{state.address}" }
+                    " avec ton téléphone, ou scanne le code."
+                }
+                if let (Some(code), Some(qr)) = (&state.code, &state.qr) {
+                    div { class: "qr", dangerous_inner_html: "{qr}" }
+                    p { class: "pairing-code", "aria-label": "Code d'association",
+                        "{code}"
+                    }
+                    p { class: "soft", "Valable 10 minutes, pour un seul téléphone." }
+                } else {
+                    button {
+                        class: "capsule prominent",
+                        onclick: move |_| {
+                            chrome.phone.call(PhoneRequest::NewCode);
+                            phone.set(chrome.phone.call(PhoneRequest::Read));
+                        },
+                        "Associer un téléphone"
+                    }
+                }
+                p { class: "soft",
+                    "Le téléphone avertira que la connexion n'est pas reconnue : le certificat est fabriqué par cet ordinateur. Elle reste chiffrée. Vérifie que son empreinte commence par "
+                    strong { "{short_print}" }
+                    "."
+                }
+                if !state.devices.is_empty() {
+                    ul { class: "devices",
+                        for (name , since) in state.devices.iter() {
+                            li { "{name} " small { "depuis le {since}" } }
+                        }
+                    }
+                    button {
+                        class: "plain destructive-text",
+                        onclick: move |_| {
+                            chrome.phone.call(PhoneRequest::ForgetDevices);
+                            phone.set(chrome.phone.call(PhoneRequest::Read));
+                        },
+                        "Retirer l'accès à tous les téléphones"
+                    }
+                }
+            } else {
+                p { class: "soft", "Démarrage…" }
             }
         }
     }

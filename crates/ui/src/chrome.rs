@@ -13,6 +13,31 @@ pub struct WindowChrome {
     pub autostart: Callback<Option<bool>, Result<bool, String>>,
     /// Fermer la fenêtre la cache (`true`) ou quitte l'app.
     pub stay_open: Callback<bool>,
+    /// Accès depuis le téléphone.
+    pub phone: Callback<PhoneRequest, PhoneState>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PhoneRequest {
+    Read,
+    Enable(bool),
+    NewCode,
+    ForgetDevices,
+}
+
+/// Ce que montre le réglage « Accès depuis le téléphone ».
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PhoneState {
+    pub on: bool,
+    /// Adresse à ouvrir sur le téléphone.
+    pub address: String,
+    pub code: Option<String>,
+    /// QR code (SVG) de l'adresse, avec le code quand il y en a un.
+    pub qr: Option<String>,
+    pub fingerprint: String,
+    /// Nom et date d'association de chaque téléphone.
+    pub devices: Vec<(String, String)>,
+    pub error: Option<String>,
 }
 
 /// Nouveau message à signaler.

@@ -37,6 +37,7 @@ fn Root() -> Element {
         zoom: Callback::new(|()| window().toggle_maximized()),
         notify: Callback::new(system::notify),
         autostart: Callback::new(system::autostart),
+        phone: Callback::new(system::phone),
         stay_open: Callback::new(move |stay: bool| {
             // Sans icône dans la barre, une fenêtre cachée ne se retrouverait plus.
             let hides = stay && (cfg!(target_os = "macos") || tray);
@@ -61,12 +62,15 @@ fn Root() -> Element {
 fn connect_backend() -> Backend {
     let (sender, events) = futures_channel::mpsc::unbounded();
     let commands = maildowze_mail::start(config(), move |event| {
+        system::observe(&event);
         // L'interface est fermée : plus personne à prévenir.
         let _ = sender.unbounded_send(event);
     });
+    system::remember_commands(commands.clone());
     #[cfg(debug_assertions)]
     trial::connect(&commands);
     let send = Callback::new(move |command| {
+        system::observe_command(&command);
         let _ = commands.send(command);
     });
     Backend::new(send, events)

@@ -387,6 +387,15 @@ impl Engine {
                     .forget_password(&address)
                     .map_err(|e| e.to_string())?;
             }
+            Command::Snapshot => {
+                let storage = lock(&self.storage);
+                let accounts = storage.accounts().map_err(text)?;
+                (self.emit)(Event::Snapshot {
+                    accounts: accounts.into_iter().map(|a| a.address).collect(),
+                    preferences: storage.preferences().map_err(text)?,
+                    messages: storage.messages().map_err(text)?,
+                });
+            }
             Command::CheckUpdate => {
                 let (connector, emit) = (self.connector.clone(), self.emit.clone());
                 let (known, saved) = (self.brands, self.data.clone());

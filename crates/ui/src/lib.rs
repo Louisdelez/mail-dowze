@@ -16,7 +16,7 @@ mod thread;
 
 pub use app::App;
 pub use backend::Backend;
-pub use chrome::{Notice, WindowChrome};
+pub use chrome::{Notice, PhoneRequest, PhoneState, WindowChrome};
 
 /// Feuille de style unique, à placer dans l'en-tête de la page.
 pub const STYLE: &str = include_str!("../assets/style.css");

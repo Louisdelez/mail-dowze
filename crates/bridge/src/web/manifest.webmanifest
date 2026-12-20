@@ -1,0 +1,9 @@
+{
+  "name": "Mail Dowze",
+  "short_name": "Mail Dowze",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#0a84ff",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}

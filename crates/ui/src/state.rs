@@ -575,6 +575,8 @@ impl State {
                 }
             }
             Event::Update { version, page } => self.update.set(Some((version, page))),
+            // Pour le pont du téléphone seulement.
+            Event::Snapshot { .. } => {}
             Event::Directory(directory) => {
                 if directory.version > self.inbox.peek().directory().version {
                     self.inbox.write().set_directory(directory);

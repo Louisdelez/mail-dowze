@@ -21,3 +21,4 @@ maildowze-ui.workspace = true
 auto-launch = "0.6.1"
 notify-rust = "4.19.0"
 futures-util = "0.3.34"
+maildowze-bridge.workspace = true

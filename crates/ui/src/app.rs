@@ -3,7 +3,7 @@ use futures_util::StreamExt;
 
 use crate::accounts::{AccountMenu, Accounts, AddAccount, Welcome};
 use crate::backend::Backend;
-use crate::chrome::{DragArea, WindowChrome};
+use crate::chrome::{DragArea, PhoneRequest, WindowChrome};
 use crate::icons::{BUBBLES, CLOSE, Icon, SHIELD};
 use crate::new_message::NewMessage;
 use crate::profile::Profile;
@@ -46,6 +46,16 @@ pub fn App() -> Element {
         let stays = !state.inbox.read().preferences().settings.close_quits;
         if let Some(chrome) = try_use_context::<WindowChrome>() {
             chrome.stay_open.call(stays);
+        }
+    });
+    // Le pont du téléphone suit le réglage, une fois les boîtes ouvertes.
+    use_effect(move || {
+        let wanted = state.inbox.read().preferences().settings.phone;
+        if *state.phase.read() == Phase::Mail
+            && let Some(chrome) = try_use_context::<WindowChrome>()
+            && chrome.phone.call(PhoneRequest::Read).on != wanted
+        {
+            chrome.phone.call(PhoneRequest::Enable(wanted));
         }
     });
     // Une fois au démarrage, puis chaque jour.

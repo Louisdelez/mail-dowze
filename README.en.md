@@ -37,7 +37,7 @@
 | New version notice | ✅ |
 | Installers for Mac, Windows and Linux | 🚧 |
 | Blue badge: 116 companies in a signed list ([docs/BADGE.md](docs/BADGE.md)) | ✅ |
-| Phone access | 🚧 |
+| Phone access, served by the computer ([docs/TELEPHONE.md](docs/TELEPHONE.md)) | ✅ text only |
 
 Sync is tested against a local mail server. The major services (Gmail, iCloud, Yahoo, Infomaniak, GMX, Bluewin, Proton through Bridge) are set up in the app but still need full testing.
 

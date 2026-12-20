@@ -9,7 +9,10 @@ use std::time::Duration;
 
 use dioxus::desktop::window;
 use dioxus::prelude::*;
-use maildowze_ui::Notice;
+use maildowze_bridge::Bridge;
+use maildowze_core::{Command, Event};
+use maildowze_ui::{Notice, PhoneRequest, PhoneState};
+use tokio::sync::mpsc::UnboundedSender;
 
 /// L'app ouverte sur cet ordinateur. Un second lancement lui demande de se montrer.
 #[derive(Clone)]
@@ -227,4 +230,92 @@ pub fn autostart(wanted: Option<bool>) -> Result<bool, String> {
         None => {}
     }
     launcher.is_enabled().map_err(|e| e.to_string())
+}
+
+/// Pont du téléphone, quand il est allumé.
+static BRIDGE: std::sync::Mutex<Option<Bridge>> = std::sync::Mutex::new(None);
+static COMMANDS: std::sync::OnceLock<UnboundedSender<Command>> = std::sync::OnceLock::new();
+
+fn bridge() -> std::sync::MutexGuard<'static, Option<Bridge>> {
+    BRIDGE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+pub fn remember_commands(commands: UnboundedSender<Command>) {
+    let _ = COMMANDS.set(commands);
+}
+
+/// Le pont suit ce que le moteur annonce.
+pub fn observe(event: &Event) {
+    if let Some(bridge) = bridge().as_ref() {
+        bridge.observe(event);
+    }
+}
+
+/// … et ce que l'interface décide.
+pub fn observe_command(command: &Command) {
+    if let Some(bridge) = bridge().as_ref() {
+        bridge.observe_command(command);
+    }
+}
+
+pub fn phone(request: PhoneRequest) -> PhoneState {
+    let mut error = None;
+    match request {
+        PhoneRequest::Read => {}
+        PhoneRequest::Enable(false) => *bridge() = None,
+        PhoneRequest::Enable(true) if bridge().is_none() => {
+            let Some(commands) = COMMANDS.get().cloned() else {
+                return PhoneState::default();
+            };
+            let config = maildowze_bridge::Config {
+                data: crate::config().data.join("telephone"),
+                listen: ([0, 0, 0, 0], 0).into(),
+                plain: false,
+            };
+            match Bridge::start(config, commands.clone()) {
+                Ok(started) => {
+                    *bridge() = Some(started);
+                    // Le pont reçoit tout le contenu une première fois.
+                    let _ = commands.send(Command::Snapshot);
+                }
+                Err(reason) => error = Some(reason),
+            }
+        }
+        PhoneRequest::Enable(true) => {}
+        PhoneRequest::NewCode => {
+            if let Some(bridge) = bridge().as_ref() {
+                bridge.new_code();
+            }
+        }
+        PhoneRequest::ForgetDevices => {
+            if let Some(bridge) = bridge().as_ref() {
+                bridge.forget_devices();
+            }
+        }
+    }
+    let guard = bridge();
+    let Some(bridge) = guard.as_ref() else {
+        return PhoneState {
+            error,
+            ..PhoneState::default()
+        };
+    };
+    let status = bridge.status();
+    let qr = status
+        .code
+        .as_ref()
+        .and_then(|code| maildowze_bridge::qr_svg(&format!("{}/#code={code}", status.address)));
+    PhoneState {
+        on: true,
+        address: status.address,
+        code: status.code,
+        qr,
+        fingerprint: status.fingerprint,
+        devices: status
+            .devices
+            .into_iter()
+            .map(|d| (d.name, d.since))
+            .collect(),
+        error,
+    }
 }

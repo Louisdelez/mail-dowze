@@ -37,7 +37,7 @@
 | Annonce des nouvelles versions | ✅ |
 | Installateurs Mac, Windows et Linux | 🚧 |
 | Badge bleu : 116 entreprises dans une liste signée ([docs/BADGE.md](docs/BADGE.md)) | ✅ |
-| Accès depuis un téléphone | 🚧 |
+| Accès depuis le téléphone, servi par l'ordinateur ([docs/TELEPHONE.md](docs/TELEPHONE.md)) | ✅ texte seulement |
 
 La synchronisation est testée sur un serveur mail local. Les grands services (Gmail, iCloud, Yahoo, Infomaniak, GMX, Bluewin, Proton par Bridge) sont prévus dans l'app, mais leur test complet reste à faire.
 
