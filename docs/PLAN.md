@@ -297,15 +297,19 @@ Tous les mails de chaque boîte connectée sont dans l'app : **tout l'historique
 
 ### Le PC comme serveur
 
-1. Dans l'app, l'utilisateur active **Accès depuis mes appareils**.
-2. Le PC affiche un QR code. Le téléphone le scanne, ouvre la PWA et les deux échangent leurs clés, comme WhatsApp Web.
-3. La PWA dialogue avec le PC à travers un **pont** accessible en HTTPS. Le contenu est chiffré entre le téléphone et le PC : le pont transporte sans pouvoir lire.
-4. Aucun port à ouvrir sur la box : c'est le PC qui se connecte au pont.
-5. Chaque appareil relié est visible dans les réglages et peut être retiré en un clic.
+Construit dans `crates/bridge` (voir [TELEPHONE.md](TELEPHONE.md)) :
 
-**Le PC doit être allumé et connecté.** S'il est éteint, la PWA montre les conversations déjà chargées et garde les messages à envoyer jusqu'à son retour. Les notifications aussi viennent du PC. Pour un accès permanent, la même partie serveur pourra être installée sur une machine toujours allumée, comme un NAS.
+1. Dans les réglages, l'utilisateur active **Accès depuis le téléphone**. Éteint par défaut.
+2. Le PC sert une petite app web (PWA) en HTTPS sur le réseau local, avec un certificat qu'il fabrique lui-même. Son empreinte s'affiche pour la comparer sur le téléphone.
+3. Le PC affiche un QR code avec un code de 8 chiffres à usage unique. Le téléphone le scanne et reçoit un jeton ; le PC n'en garde que l'empreinte.
+4. Le téléphone affiche les conversations et envoie par le PC. Il est prévenu de chaque nouveauté.
+5. **Retirer l'accès à tous les téléphones** les coupe aussitôt.
 
-Le pont est un petit service Rust, que chacun peut héberger. C'est le seul élément en ligne nécessaire, avec la page de la PWA.
+**Le PC doit être allumé, avec Mail Dowze ouvert (même fenêtre fermée).**
+
+Hors de la maison : plutôt qu'un pont public à héberger, un réseau privé comme Tailscale donne une vraie adresse HTTPS sans rien ouvrir sur Internet. C'est la personne qui l'installe ; le projet ne publie aucun service en ligne.
+
+Pas encore fait : photos, fichiers et vocaux depuis le téléphone, notifications sur le téléphone, chiffrement de bout en bout à travers un pont public.
 
 ### Organisation du workspace Cargo
 
@@ -336,22 +340,22 @@ Chaque élément est créé à son étape, pas avant.
 
 ## 11. Étapes
 
-**Où on en est, le 20 décembre 2026 :** les étapes 0 à 2 sont construites, avec les bases des étapes 3 et 6 dont la synchronisation avait besoin. La synchronisation est testée sur un serveur mail local (`scripts/essai-serveur.sh`), pas encore sur une vraie boîte. L'envoi n'existe pas encore : l'app est en lecture seule. Gmail et iCloud se connectent avec un mot de passe d'application. Proton passe par son app Bridge, à essayer avec un vrai compte. Les boîtes d'entreprise et les services moins connus se règlent à la main. Outlook attend l'étape 7 : il faut d'abord enregistrer Mail Dowze chez Microsoft.
+**Où on en est, le 20 décembre 2026 (soir) :** toutes les étapes ont leur code, testé sur un serveur mail local (`scripts/essai-serveur.sh`) et par les contrôles automatiques sur macOS, Windows et Linux. Rien n'a encore été essayé avec une vraie boîte Gmail, Outlook, iCloud ou Proton, ni sur un vrai Windows, un vrai Linux ou un vrai téléphone. Ce qui reste demande des comptes ou des paiements : enregistrer Mail Dowze chez Google et Microsoft ([OAUTH.md](OAUTH.md)), signer les installateurs ([INSTALLER.md](INSTALLER.md)), audit et textes légaux ([PUBLICATION.md](PUBLICATION.md)).
 
-| Étape | Contenu | Terminé quand |
-|---|---|---|
-| 0. Fondations | Workspace Rust, règles de regroupement testées | Tout compile et les tests passent |
-| 1. Maquette native | Écrans principaux avec de faux messages | Tu valides le design sur ton Mac |
-| 2. Synchronisation | Boîte IMAP, base locale, historique complet, nouveaux mails, deux sens | Le nombre de mails correspond à la boîte d'origine, sans doublon |
-| 3. Extraction | Mail vers message, corpus de test | Aucun montant, date, code ou lien important perdu sur le corpus |
-| 4. Envoi | Texte, médias, vocal, groupes, file hors ligne | Réponses correctes dans Gmail, Outlook et Apple Mail |
-| 5. Contacts et entreprises | Plusieurs adresses, fusion, annuaire | Facebook et une personne à trois adresses ont chacun une conversation |
-| 6. Confiance | Authentification, demandes, alertes, blocage | Les mails falsifiés de test n'entrent jamais dans la conversation du vrai contact |
-| 7. Gmail, Outlook, Proton | Connexions OAuth2, Proton par Bridge | Tous les mails passés sont présents et les nouveaux arrivent seuls |
-| 8. Vraie app | Notifications, icône près de l'horloge, démarrage automatique, installateurs et mises à jour | Installée et utilisée sur un Mac, un Windows et un Linux |
-| 9. Badge bleu | Certificats de marque, base signée, console, liste de départ d'environ 100 entreprises | Apple reçoit son badge par certificat et Facebook par notre base ; mise à jour et révocation visibles dans l'app |
-| 10. PC serveur et PWA | Mode serveur, pont, QR code, PWA, notifications | Validé sur un vrai iPhone, un Android et un autre PC, hors de la maison |
-| 11. Ouverture | Audit, vérification Google, textes légaux | Des utilisateurs extérieurs peuvent l'installer |
+| Étape | Contenu | Terminé quand | État |
+|---|---|---|---|
+| 0. Fondations | Workspace Rust, règles de regroupement testées | Tout compile et les tests passent | ✅ |
+| 1. Maquette native | Écrans principaux avec de faux messages | Tu valides le design sur ton Mac | ✅ |
+| 2. Synchronisation | Boîte IMAP, base locale, historique complet, nouveaux mails, deux sens | Le nombre de mails correspond à la boîte d'origine, sans doublon | ✅ serveur d'essai |
+| 3. Extraction | Mail vers message, corpus de test | Aucun montant, date, code ou lien important perdu sur le corpus | ✅ corpus d'essai |
+| 4. Envoi | Texte, médias, vocal, groupes, file hors ligne | Réponses correctes dans Gmail, Outlook et Apple Mail | ✅ serveur d'essai ; vocal sans vrai micro |
+| 5. Contacts et entreprises | Plusieurs adresses, fusion, annuaire | Facebook et une personne à trois adresses ont chacun une conversation | ✅ |
+| 6. Confiance | Authentification, demandes, alertes, blocage | Les mails falsifiés de test n'entrent jamais dans la conversation du vrai contact | ✅ |
+| 7. Gmail, Outlook, Proton | Connexions OAuth2, Proton par Bridge | Tous les mails passés sont présents et les nouveaux arrivent seuls | 🟡 code prêt, inscription chez Google et Microsoft à faire |
+| 8. Vraie app | Notifications, icône près de l'horloge, démarrage automatique, installateurs et mises à jour | Installée et utilisée sur un Mac, un Windows et un Linux | 🟡 installateurs non signés, essayés seulement sur Mac |
+| 9. Badge bleu | Certificats de marque, base signée, console, liste de départ d'environ 100 entreprises | Apple reçoit son badge par certificat et Facebook par notre base ; mise à jour et révocation visibles dans l'app | 🟡 base signée de 116 entreprises ; certificats de marque (BIMI) pas encore lus |
+| 10. PC serveur et PWA | Mode serveur, pont, QR code, PWA, notifications | Validé sur un vrai iPhone, un Android et un autre PC, hors de la maison | 🟡 réseau local, texte seulement |
+| 11. Ouverture | Audit, vérification Google, textes légaux | Des utilisateurs extérieurs peuvent l'installer | ⬜ voir PUBLICATION.md |
 
 **Première version pour toi : étapes 0 à 8.** Tant que l'étape 6 n'est pas faite, l'app reste réservée aux essais.
 
@@ -383,7 +387,7 @@ Pour l'ouverture publique, le connecteur Gmail devra probablement passer d'IMAP 
 | 2 | Afficher le service si deux personnes ont le même nom ? | Oui, seulement dans ce cas |
 | 3 | Garder « Voir l'original » dans le menu ? | Oui, pour les factures et documents officiels |
 | 4 | Badge pour qui en premier ? | Les entreprises, les particuliers ensuite |
-| 5 | Quel nom de domaine pour la PWA et le pont ? | Un sous-domaine de `dowze.ch`, à choisir à l'étape 10 |
+| 5 | Quel nom de domaine pour le site et la vérification Google ? | `dowze.ch`, à choisir avant l'étape 11 |
 
 La maquette applique ces recommandations. Aucune n'empêche d'avancer.
 

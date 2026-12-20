@@ -27,6 +27,8 @@ Le téléphone affiche les conversations, les demandes et les archives, et envoi
 - Le téléphone et l'ordinateur doivent être sur le même réseau, et l'ordinateur allumé avec Mail Dowze ouvert (il peut rester en fond, fenêtre fermée).
 - Avec un certificat fabriqué par l'ordinateur, le navigateur n'installe pas l'app sur l'écran d'accueil comme une vraie app (PWA) et ne garde pas l'écran hors ligne. La page fonctionne quand même.
 - Pas encore de photos, de pièces jointes ni de messages vocaux depuis le téléphone : texte seulement.
+- Accepter ou bloquer une demande, archiver, supprimer et gérer les contacts se font sur l'ordinateur.
+- Pas de notifications sur le téléphone.
 
 ## Hors de la maison, avec une vraie adresse HTTPS
 
@@ -39,5 +41,8 @@ tailscale serve --bg https+insecure://localhost:47210
 Le téléphone ouvre ensuite l'adresse `https://<nom-de-l-ordinateur>.<réseau>.ts.net` donnée par Tailscale, avec un vrai certificat. Rien n'est ouvert sur Internet : seuls les appareils du compte Tailscale y ont accès. Ce relais est à mettre en place par la personne elle-même ; Mail Dowze ne publie rien sur Internet.
 
 ## Essais
+
+`cargo run -p maildowze-bridge --example essai` démarre le pont avec de faux messages sur cet ordinateur seulement (`http://127.0.0.1:47299`), et affiche un code d'association.
+
 
 `cargo test -p maildowze-bridge` démarre le pont, vérifie qu'un téléphone non associé ne lit rien, associe un faux téléphone, lit une conversation, marque comme lu, envoie un message, retire l'accès, et contrôle la connexion chiffrée.

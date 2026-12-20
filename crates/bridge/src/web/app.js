@@ -5,6 +5,9 @@ const app = document.getElementById('app');
 const BADGE =
   '<svg class="badge" viewBox="0 0 24 24" aria-label="Entreprise vérifiée"><path fill="#0a84ff" d="M12 1.5l2.6 1.9 3.2-.1 1 3.1 2.6 1.9-1 3.1 1 3.1-2.6 1.9-1 3.1-3.2-.1L12 22.5l-2.6-1.9-3.2.1-1-3.1-2.6-1.9 1-3.1-1-3.1 2.6-1.9 1-3.1 3.2.1z"/><path d="M7.8 12.3l2.8 2.8 5.6-5.8" stroke="#fff" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
+const PEOPLE =
+  '<svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true"><path fill="#fff" d="M9 11.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zm7.5 0a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM2 19c0-3.3 3.1-5.5 7-5.5s7 2.2 7 5.5v.5H2zm15.5.5V19c0-1.7-.7-3.2-1.9-4.3 3.2.1 6.4 1.8 6.4 4.4v.4z"/></svg>';
+
 let token = localStorage.getItem('jeton');
 let open = null; // clé de la conversation affichée
 let events = null;
@@ -108,13 +111,13 @@ async function showList() {
   const title = { conversations: 'Messages', demandes: 'Demandes', archivees: 'Archivées' }[section];
   app.innerHTML = `
     ${section === 'conversations' ? `<h1 class="big">${title}</h1>` : `<header><button class="back">‹ Retour</button><h1>${title}</h1><span class="spacer"></span></header>`}
-    ${location.protocol === 'http:' && location.hostname !== 'localhost' ? '<p class="warning">Connexion non chiffrée : à n’utiliser que chez toi.</p>' : ''}
+    ${location.protocol === 'http:' && !['localhost', '127.0.0.1'].includes(location.hostname) ? '<p class="warning">Connexion non chiffrée : à n’utiliser que chez toi.</p>' : ''}
     <ul class="list">
       ${section === 'conversations' && requests ? `<li><button class="row" data-section="demandes"><span class="row-text"><span class="row-top"><strong>Demandes</strong><small>${requests} ›</small></span></span></button></li>` : ''}
       ${shown
         .map(
           (c) => `<li><button class="row" data-cle="${esc(c.cle)}">
-            <span class="avatar ${esc(c.genre)}">${c.genre === 'groupe' ? '👥' : initial(c.titre)}</span>
+            <span class="avatar ${esc(c.genre)}">${c.genre === 'groupe' ? PEOPLE : initial(c.titre)}</span>
             <span class="row-text">
               <span class="row-top"><strong>${esc(c.titre)}${c.badge ? BADGE : ''}</strong><small>${esc(when(c.quand))}</small>${c.nonLus ? `<span class="unread">${c.nonLus}</span>` : ''}</span>
               <p>${esc(c.apercu)}</p>
@@ -169,6 +172,7 @@ async function showThread(key, keepDraft) {
   app.innerHTML = `
     <header><button class="back">‹ Retour</button><h1>${esc(data.titre)}${data.badge ? BADGE : ''}</h1><span class="spacer"></span></header>
     <div class="thread">${items}</div>
+    ${data.demande ? '<p class="no-reply">Accepte ou bloque cette demande depuis ton ordinateur.</p>' : ''}
     ${
       data.peutRepondre
         ? `<form class="composer"><textarea rows="1" placeholder="Message" aria-label="Message">${esc(draft)}</textarea><button type="submit" aria-label="Envoyer">↑</button></form>`
@@ -181,7 +185,12 @@ async function showThread(key, keepDraft) {
   if (form) {
     const field = form.querySelector('textarea');
     const button = form.querySelector('button');
-    const update = () => (button.disabled = !field.value.trim());
+    const update = () => {
+      button.disabled = !field.value.trim();
+      // Le champ grandit avec le texte, jusqu'à sa hauteur maximale.
+      field.style.height = 'auto';
+      field.style.height = field.scrollHeight + 2 + 'px';
+    };
     field.addEventListener('input', update);
     update();
     form.addEventListener('submit', async (e) => {
