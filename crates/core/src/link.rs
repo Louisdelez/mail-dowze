@@ -129,6 +129,10 @@ pub enum Command {
         /// Serveur d'envoi, quand l'utilisateur le règle lui-même.
         sender: Option<Server>,
     },
+    /// Connexion par la page de ce service ([`crate::OAuth::id`]), ouverte dans le navigateur.
+    Authorize(String),
+    /// L'utilisateur renonce à la connexion en cours dans le navigateur.
+    StopAuthorizing,
     Disconnect(Address),
     /// Change le serveur d'envoi d'une boîte déjà connectée.
     SetSender(Address, Server),
@@ -180,6 +184,8 @@ pub enum Event {
     /// Réponse à [`Command::Connect`].
     Connected(Address),
     ConnectFailed(ConnectError),
+    /// La page de connexion du service est ouverte dans le navigateur, à cette adresse.
+    Authorizing(String),
     Disconnected(Address),
     Status(Address, Status),
     Messages(Vec<Message>),

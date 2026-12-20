@@ -17,4 +17,4 @@ pub use link::{
     UNDO_SECONDS,
 };
 pub use message::{Attachment, AuthStatus, Delivery, Direction, Link, MediaKind, Message, Origin};
-pub use provider::{Access, Provider};
+pub use provider::{Access, OAuth, Provider};

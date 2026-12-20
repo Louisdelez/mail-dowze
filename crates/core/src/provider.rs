@@ -9,8 +9,8 @@ pub enum Access {
     Password(&'static str, &'static str),
     /// Application à installer sur le même ordinateur, qui ouvre la boîte aux autres apps.
     Bridge,
-    /// Seulement par la page du service. Pas encore pris en charge.
-    OwnPage,
+    /// Seulement par la page du service ([`Provider::oauth`]), sur ce serveur de réception.
+    OwnPage(&'static str),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -24,7 +24,75 @@ pub struct Provider {
     pub advice: Option<&'static str>,
     /// Page où l'obtenir.
     pub page: Option<&'static str>,
+    /// Connexion par la page du service, sans donner de mot de passe à l'app.
+    pub oauth: Option<&'static OAuth>,
 }
+
+/// Connexion par la page d'un service (OAuth 2, avec PKCE et retour sur cet ordinateur).
+#[derive(Debug, PartialEq, Eq)]
+pub struct OAuth {
+    pub id: &'static str,
+    /// Nom affiché : « Continuer avec Google ».
+    pub name: &'static str,
+    pub authorize: &'static str,
+    pub token: &'static str,
+    pub scopes: &'static str,
+    /// Réglages en plus, propres à ce service.
+    pub extra: &'static [(&'static str, &'static str)],
+    /// Adresse de retour acceptée par le service : son port est choisi à chaque fois.
+    pub loopback: &'static str,
+    /// Identifiant de Mail Dowze chez ce service, donné à la compilation.
+    built_client: Option<&'static str>,
+    /// Pour une app installée, ce « secret » n'en est pas un : Google le demande quand même.
+    built_secret: Option<&'static str>,
+}
+
+impl OAuth {
+    /// Identifiant et secret de l'app chez ce service. Sans eux, cette connexion n'est pas
+    /// proposée : l'app doit d'abord être enregistrée chez le service.
+    pub fn client(&self) -> Option<(String, Option<String>)> {
+        let variable = |part: &str| {
+            let name = format!("MAIL_DOWZE_{}_{part}", self.id.to_uppercase());
+            std::env::var(name).ok().filter(|v| !v.is_empty())
+        };
+        let id = variable("CLIENT_ID").or(self.built_client.map(str::to_owned))?;
+        let secret = variable("CLIENT_SECRET").or(self.built_secret.map(str::to_owned));
+        Some((id, secret))
+    }
+
+    pub fn is_ready(&self) -> bool {
+        self.client().is_some()
+    }
+
+    pub fn by_id(id: &str) -> Option<&'static Self> {
+        [&GOOGLE, &MICROSOFT].into_iter().find(|o| o.id == id)
+    }
+}
+
+pub static GOOGLE: OAuth = OAuth {
+    id: "google",
+    name: "Google",
+    authorize: "https://accounts.google.com/o/oauth2/v2/auth",
+    token: "https://oauth2.googleapis.com/token",
+    scopes: "https://mail.google.com/ openid email",
+    // Sans ces deux réglages, Google ne donne pas de quoi rester connecté.
+    extra: &[("access_type", "offline"), ("prompt", "consent")],
+    loopback: "127.0.0.1",
+    built_client: option_env!("MAIL_DOWZE_GOOGLE_CLIENT_ID"),
+    built_secret: option_env!("MAIL_DOWZE_GOOGLE_CLIENT_SECRET"),
+};
+
+pub static MICROSOFT: OAuth = OAuth {
+    id: "microsoft",
+    name: "Microsoft",
+    authorize: "https://login.microsoftonline.com/common/oauth2/v2.0/authorize",
+    token: "https://login.microsoftonline.com/common/oauth2/v2.0/token",
+    scopes: "https://outlook.office.com/IMAP.AccessAsUser.All https://outlook.office.com/SMTP.Send offline_access openid email",
+    extra: &[("prompt", "select_account")],
+    loopback: "localhost",
+    built_client: option_env!("MAIL_DOWZE_MICROSOFT_CLIENT_ID"),
+    built_secret: None,
+};
 
 impl Provider {
     /// Serveur à utiliser, y compris pour un domaine personnel hébergé par ce service.
@@ -37,7 +105,7 @@ impl Provider {
                 security: Security::StartTls,
                 username: None,
             }),
-            Access::OwnPage => None,
+            Access::OwnPage(host) => Some(Server::secure(host)),
         }
     }
 
@@ -53,7 +121,7 @@ impl Provider {
                 port: 1025,
                 ..Server::sender("127.0.0.1", Security::StartTls)
             }),
-            Access::OwnPage => Some(Server::sender("smtp-mail.outlook.com", Security::StartTls)),
+            Access::OwnPage(_) => Some(Server::sender("smtp-mail.outlook.com", Security::StartTls)),
         }
     }
 
@@ -72,7 +140,7 @@ impl Provider {
     pub fn by_host(host: &str) -> Option<&'static Self> {
         PROVIDERS
             .iter()
-            .find(|p| matches!(p.access, Access::Password(known, _) if known == host))
+            .find(|p| matches!(p.access, Access::Password(known, _) | Access::OwnPage(known) if known == host))
     }
 }
 
@@ -87,6 +155,7 @@ pub const PROVIDERS: &[Provider] = &[
         access: Access::Password("imap.gmail.com", "smtp.gmail.com"),
         advice: Some("Google demande un mot de passe d'application."),
         page: Some("https://myaccount.google.com/apppasswords"),
+        oauth: Some(&GOOGLE),
     },
     Provider {
         id: "outlook",
@@ -101,9 +170,10 @@ pub const PROVIDERS: &[Provider] = &[
             "live.fr",
             "hotmail.ch",
         ],
-        access: Access::OwnPage,
+        access: Access::OwnPage("outlook.office365.com"),
         advice: None,
         page: None,
+        oauth: Some(&MICROSOFT),
     },
     Provider {
         id: "icloud",
@@ -112,6 +182,7 @@ pub const PROVIDERS: &[Provider] = &[
         access: Access::Password("imap.mail.me.com", "smtp.mail.me.com"),
         advice: Some("Apple demande un mot de passe pour application."),
         page: Some("https://account.apple.com"),
+        oauth: None,
     },
     Provider {
         id: "yahoo",
@@ -120,6 +191,7 @@ pub const PROVIDERS: &[Provider] = &[
         access: Access::Password("imap.mail.yahoo.com", "smtp.mail.yahoo.com"),
         advice: Some("Yahoo demande un mot de passe d'application."),
         page: Some("https://login.yahoo.com/account/security"),
+        oauth: None,
     },
     Provider {
         id: "proton",
@@ -128,6 +200,7 @@ pub const PROVIDERS: &[Provider] = &[
         access: Access::Bridge,
         advice: Some("Ouvre Proton Mail Bridge, puis copie le mot de passe qu'il affiche."),
         page: Some("https://proton.me/mail/bridge"),
+        oauth: None,
     },
     Provider {
         id: "infomaniak",
@@ -136,6 +209,7 @@ pub const PROVIDERS: &[Provider] = &[
         access: Access::Password("mail.infomaniak.com", "mail.infomaniak.com"),
         advice: None,
         page: None,
+        oauth: None,
     },
     Provider {
         id: "gmx",
@@ -144,6 +218,7 @@ pub const PROVIDERS: &[Provider] = &[
         access: Access::Password("imap.gmx.net", "mail.gmx.net"),
         advice: Some("Active d'abord l'accès IMAP dans les réglages de GMX."),
         page: None,
+        oauth: None,
     },
     Provider {
         id: "bluewin",
@@ -152,6 +227,7 @@ pub const PROVIDERS: &[Provider] = &[
         access: Access::Password("imaps.bluewin.ch", "smtpauths.bluewin.ch"),
         advice: None,
         page: None,
+        oauth: None,
     },
     Provider {
         id: "gmx-com",
@@ -160,6 +236,7 @@ pub const PROVIDERS: &[Provider] = &[
         access: Access::Password("imap.gmx.com", "mail.gmx.com"),
         advice: Some("Active d'abord l'accès IMAP dans les réglages de GMX."),
         page: None,
+        oauth: None,
     },
     Provider {
         id: "orange",
@@ -168,6 +245,7 @@ pub const PROVIDERS: &[Provider] = &[
         access: Access::Password("imap.orange.fr", "smtp.orange.fr"),
         advice: None,
         page: None,
+        oauth: None,
     },
     Provider {
         id: "free",
@@ -176,6 +254,7 @@ pub const PROVIDERS: &[Provider] = &[
         access: Access::Password("imap.free.fr", "smtp.free.fr"),
         advice: None,
         page: None,
+        oauth: None,
     },
     Provider {
         id: "sfr",
@@ -184,6 +263,7 @@ pub const PROVIDERS: &[Provider] = &[
         access: Access::Password("imap.sfr.fr", "smtp.sfr.fr"),
         advice: None,
         page: None,
+        oauth: None,
     },
     Provider {
         id: "laposte",
@@ -192,6 +272,7 @@ pub const PROVIDERS: &[Provider] = &[
         access: Access::Password("imap.laposte.net", "smtp.laposte.net"),
         advice: None,
         page: None,
+        oauth: None,
     },
 ];
 

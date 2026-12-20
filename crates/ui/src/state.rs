@@ -54,6 +54,8 @@ pub enum Phase {
 pub enum Attempt {
     Idle,
     Running,
+    /// La page du service est ouverte dans le navigateur, à cette adresse.
+    InBrowser(String),
     Failed(ConnectError),
 }
 
@@ -490,6 +492,11 @@ impl State {
                 self.phase.set(Phase::Mail);
             }
             Event::ConnectFailed(error) => self.attempt.set(Attempt::Failed(error)),
+            Event::Authorizing(url) => {
+                if *self.attempt.peek() != Attempt::Idle {
+                    self.attempt.set(Attempt::InBrowser(url));
+                }
+            }
             Event::Disconnected(address) => {
                 self.accounts.write().retain(|(a, _)| *a != address);
                 self.own_accounts();

@@ -31,7 +31,7 @@
 | Voice messages recorded in the app | ✅ |
 | Group conversations | ✅ |
 | Archive and delete, also in the original mailbox | ✅ |
-| Outlook and Microsoft 365 | 🚧 |
+| Sign-in through Google's and Microsoft's own page (Outlook) | ✅ ready, app registration still needed ([docs/OAUTH.md](docs/OAUTH.md)) |
 | Notifications, installers, updates | 🚧 |
 | Verified company badge | 🚧 |
 | Phone access | 🚧 |

@@ -4,6 +4,7 @@ mod compose;
 mod discover;
 mod download;
 mod folders;
+mod oauth;
 mod postman;
 #[cfg(test)]
 mod server_tests;
@@ -20,8 +21,10 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use chrono::Utc;
 use futures::future::join_all;
+use maildowze_core::provider::PROVIDERS;
 use maildowze_core::{
-    Address, Command, ConnectError, Delivery, Event, OutgoingFile, Password, Server, UNDO_SECONDS,
+    Address, Command, ConnectError, Delivery, Event, OAuth, OutgoingFile, Password, Provider,
+    Server, UNDO_SECONDS,
 };
 use maildowze_storage::{Account, Destination, Storage};
 use maildowze_trust::Checker;
@@ -92,6 +95,8 @@ struct Engine {
     emit: Emit,
     links: HashMap<i64, Link>,
     tasks: JoinSet<()>,
+    /// Connexion en cours dans le navigateur.
+    authorizing: Option<AbortHandle>,
 }
 
 /// Ce qui tourne pour une boîte : la synchronisation et l'envoi.
@@ -153,6 +158,7 @@ async fn run(
         checker: Arc::new(Checker::new()?),
         emit,
         links: HashMap::new(),
+        authorizing: None,
         tasks: JoinSet::new(),
     };
     for account in accounts {
@@ -172,6 +178,9 @@ async fn run(
             command = commands.recv() => match command {
                 Some(Command::Connect { address, password, server, sender }) => {
                     engine.try_connect(address, password, server, sender, accepted_sender.clone());
+                }
+                Some(Command::Authorize(service)) => {
+                    engine.authorize(&service, accepted_sender.clone());
                 }
                 Some(command) => engine.execute(command),
                 // L'interface est fermée.
@@ -255,6 +264,48 @@ impl Engine {
         });
     }
 
+    /// Connexion par la page du service, ouverte dans le navigateur.
+    fn authorize(&mut self, id: &str, accepted: UnboundedSender<Accepted>) {
+        let Some(service) = OAuth::by_id(id) else {
+            return;
+        };
+        let provider = PROVIDERS.iter().find(|p| p.oauth == Some(service));
+        let server = provider.and_then(Provider::server);
+        let (connector, emit) = (self.connector.clone(), self.emit.clone());
+        if let Some(before) = self.authorizing.take() {
+            before.abort();
+        }
+        let task = self.tasks.spawn(async move {
+            let show = {
+                let emit = emit.clone();
+                move |url: String| {
+                    // Sans navigateur, l'adresse reste affichée dans l'app pour l'ouvrir ailleurs.
+                    let _ = open::that_detached(&url);
+                    emit(Event::Authorizing(url));
+                }
+            };
+            let signed = async {
+                let (address, password) = oauth::authorize(&connector, service, show)
+                    .await
+                    .map_err(ConnectError::Other)?;
+                let (server, password) = sign_in(&connector, &address, &password, server).await?;
+                Ok::<_, ConnectError>((address, server, password))
+            };
+            match signed.await {
+                Ok((address, server, password)) => {
+                    let _ = accepted.send(Accepted {
+                        address,
+                        password,
+                        server,
+                        sender: None,
+                    });
+                }
+                Err(error) => emit(Event::ConnectFailed(error)),
+            }
+        });
+        self.authorizing = Some(task);
+    }
+
     fn welcome(&mut self, accepted: Accepted) {
         let Accepted {
             address,
@@ -296,7 +347,12 @@ impl Engine {
         let text = |e: maildowze_storage::Error| e.to_string();
         match command {
             // Traité à part, car il attend le réseau.
-            Command::Connect { .. } => {}
+            Command::Connect { .. } | Command::Authorize(_) => {}
+            Command::StopAuthorizing => {
+                if let Some(task) = self.authorizing.take() {
+                    task.abort();
+                }
+            }
             Command::Disconnect(address) => {
                 let accounts = lock(&self.storage).accounts().map_err(text)?;
                 let Some(account) = accounts.into_iter().find(|a| a.address == address) else {
@@ -308,6 +364,9 @@ impl Engine {
                     .map_err(text)?;
                 (self.emit)(Event::Removed(removed));
                 (self.emit)(Event::Disconnected(address.clone()));
+                if let Ok(Some(password)) = self.vault.password(&address) {
+                    oauth::forget(&password);
+                }
                 self.vault
                     .forget_password(&address)
                     .map_err(|e| e.to_string())?;
@@ -503,6 +562,11 @@ async fn sign_in(
                     Ok(mut session) => {
                         let _ = session::within(5, session.logout()).await;
                         Ok((server, password))
+                    }
+                    Err(Failure::Refused) if oauth::read(&password).is_some() => {
+                        Err(ConnectError::Other(
+                            "Le service refuse encore l'accès à la boîte. Chez Gmail, vérifie que l'accès IMAP est activé.".into(),
+                        ))
                     }
                     Err(Failure::Refused) => Err(discover::refusal(&server.host)),
                     Err(failure) => Err(ConnectError::Other(failure.to_string())),

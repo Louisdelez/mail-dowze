@@ -10,14 +10,16 @@ Le début de l'adresse du destinataire choisit une panne :
 
 import base64
 import imaplib
+import json
 import pathlib
 import socketserver
 import ssl
 import sys
 import threading
+import urllib.request
 
 work = pathlib.Path(sys.argv[1])
-tls_port, starttls_port, imap_port = map(int, sys.argv[2:5])
+tls_port, starttls_port, imap_port, oauth_port = map(int, sys.argv[2:6])
 password = (work / "password").read_text().strip()
 server_tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
 server_tls.load_cert_chain(work / "ssl/tls.crt", work / "ssl/tls.key")
@@ -33,6 +35,14 @@ def deliver(address, raw):
         box.login(address, password)
         received = b"Received: from app by localhost; Sun, 20 Dec 2026 10:00:00 +0000\r\n"
         box.append("INBOX", None, None, received + raw)
+
+
+def token_owner(token):
+    """Adresse à qui le faux service de connexion a donné ce jeton."""
+    asked = urllib.request.Request(f"http://127.0.0.1:{oauth_port}/introspect", data=f"token={token}".encode())
+    with urllib.request.urlopen(asked, timeout=5) as answer:
+        found = json.load(answer)
+    return found.get("email") if found.get("active") else None
 
 
 class Session(socketserver.StreamRequestHandler):
@@ -59,7 +69,7 @@ class Session(socketserver.StreamRequestHandler):
             line = line.decode().strip()
             verb = line.upper()
             if verb.startswith("EHLO"):
-                extra = "AUTH PLAIN LOGIN" if self.encrypted else "STARTTLS"
+                extra = "AUTH PLAIN LOGIN XOAUTH2" if self.encrypted else "STARTTLS"
                 self.say("250 essai", f"250 SIZE {LIMIT}", f"250 {extra}")
             elif verb == "STARTTLS" and not self.encrypted:
                 self.say("220 vas-y")
@@ -68,6 +78,18 @@ class Session(socketserver.StreamRequestHandler):
                 _, name, secret = base64.b64decode(line[11:]).decode().split("\0")
                 user = name if secret == password else None
                 self.say("235 ok" if user else "535 non")
+            elif verb.startswith("AUTH XOAUTH2 ") and self.encrypted:
+                fields = dict(
+                    part.split("=", 1) for part in base64.b64decode(line[13:]).decode().split("\1") if "=" in part
+                )
+                name, token = fields.get("user"), fields.get("auth", "").removeprefix("Bearer ")
+                user = name if name and token_owner(token) == name else None
+                if user:
+                    self.say("235 ok")
+                else:
+                    self.say("334 " + base64.b64encode(b'{"status":"401"}').decode())
+                    self.rfile.readline()
+                    self.say("535 jeton refuse")
             elif user is None and verb != "QUIT":
                 self.say("530 identifie-toi")
             elif verb.startswith("MAIL FROM:"):

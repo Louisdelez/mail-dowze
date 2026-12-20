@@ -1,7 +1,7 @@
 use dioxus::prelude::*;
 use maildowze_core::provider::{FEATURED, PROVIDERS};
 use maildowze_core::{
-    Access, Address, Command, ConnectError, Password, Provider, Security, Server, Status,
+    Access, Address, Command, ConnectError, OAuth, Password, Provider, Security, Server, Status,
 };
 
 use crate::chrome::DragArea;
@@ -234,7 +234,15 @@ fn Account(address: Address, status: Status) -> Element {
                 button { class: "plain", onclick: move |_| sender_open.set(true), "Régler le serveur d'envoi" }
             }
             if status == Status::Refused {
-                ConnectForm { provider: Provider::of(&address), known: address }
+                match Provider::of(&address) {
+                    // Accès retiré sur la page du service : on y repasse.
+                    Some(provider @ Provider { oauth: Some(oauth), .. }) if oauth.is_ready() => rsx! {
+                        PageSignIn { provider, oauth }
+                    },
+                    provider => rsx! {
+                        ConnectForm { provider, known: address }
+                    },
+                }
             }
         }
     }
@@ -372,7 +380,9 @@ fn ServiceChoice() -> Element {
                         onclick: move |_| chosen.set(Some(Service::Known(provider))),
                         ProviderMark { provider }
                         span { "{provider.name}" }
-                        if provider.access == Access::OwnPage {
+                        if matches!(provider.access, Access::OwnPage(_))
+                            && !provider.oauth.is_some_and(OAuth::is_ready)
+                        {
                             small { "Bientôt" }
                         }
                     }
@@ -415,12 +425,96 @@ fn ServiceChoice() -> Element {
                     h3 { "Autre boîte" }
                 }
             }
-            if provider.is_some_and(|p| p.access == Access::OwnPage) {
-                p { class: "soft",
-                    "Outlook, Hotmail et Microsoft 365 se connectent par la page de Microsoft. Cette connexion n'est pas encore prête."
-                }
-            } else {
-                ConnectForm { provider }
+            match provider {
+                Some(provider @ Provider { oauth: Some(oauth), .. }) if oauth.is_ready() => rsx! {
+                    PageSignIn { provider, oauth }
+                },
+                Some(Provider { access: Access::OwnPage(_), .. }) => rsx! {
+                    p { class: "soft",
+                        "Outlook, Hotmail et Microsoft 365 se connectent par la page de Microsoft. Cette version de Mail Dowze n'y est pas encore enregistrée."
+                    }
+                },
+                _ => rsx! {
+                    ConnectForm { provider }
+                },
+            }
+        }
+    }
+}
+
+/// Connexion par la page du service : l'app ne voit jamais le mot de passe du compte.
+#[component]
+fn PageSignIn(provider: &'static Provider, oauth: &'static OAuth) -> Element {
+    let mut state = use_context::<State>();
+    let mut with_password = use_signal(|| false);
+    use_drop(move || {
+        if matches!(
+            *state.attempt.peek(),
+            Attempt::InBrowser(_) | Attempt::Running
+        ) {
+            state.send(Command::StopAuthorizing);
+        }
+        state.attempt.set(Attempt::Idle);
+    });
+    if with_password() {
+        return rsx! {
+            ConnectForm { provider: Some(provider) }
+        };
+    }
+    let attempt = state.attempt.read().clone();
+    let start = move |_| {
+        state.attempt.set(Attempt::Running);
+        state.send(Command::Authorize(oauth.id.to_owned()));
+    };
+    rsx! {
+        div { class: "connect",
+            match attempt {
+                Attempt::InBrowser(url) => rsx! {
+                    p { class: "soft", role: "status",
+                        "Termine la connexion dans ton navigateur. Mail Dowze reçoit seulement l'accès à tes mails, jamais ton mot de passe."
+                    }
+                    a { class: "capsule", href: "{url}", "Rouvrir la page de {oauth.name}" }
+                    button {
+                        class: "plain",
+                        r#type: "button",
+                        onclick: move |_| {
+                            state.send(Command::StopAuthorizing);
+                            state.attempt.set(Attempt::Idle);
+                        },
+                        "Annuler"
+                    }
+                },
+                _ => rsx! {
+                    p { class: "soft",
+                        "La page de {oauth.name} s'ouvre dans ton navigateur. Tu t'y connectes comme d'habitude, puis tu reviens ici."
+                    }
+                    button {
+                        class: "capsule prominent",
+                        r#type: "button",
+                        disabled: attempt == Attempt::Running,
+                        onclick: start,
+                        if attempt == Attempt::Running { "Ouverture…" } else { "Continuer avec {oauth.name}" }
+                    }
+                    if let Attempt::Failed(error) = &attempt {
+                        p { class: "error", role: "alert",
+                            match error {
+                                ConnectError::Other(reason) => reason.clone(),
+                                _ => "La connexion n'a pas abouti.".to_owned(),
+                            }
+                        }
+                    }
+                    if matches!(provider.access, Access::Password(..)) {
+                        button {
+                            class: "plain",
+                            r#type: "button",
+                            onclick: move |_| {
+                                state.attempt.set(Attempt::Idle);
+                                with_password.set(true);
+                            },
+                            "Utiliser plutôt un mot de passe d'application"
+                        }
+                    }
+                },
             }
         }
     }

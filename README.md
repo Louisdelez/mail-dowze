@@ -31,7 +31,7 @@
 | Messages vocaux enregistrés dans l'app | ✅ |
 | Conversations de groupe | ✅ |
 | Archiver et supprimer, aussi dans la boîte d'origine | ✅ |
-| Connexion à Outlook et Microsoft 365 | 🚧 |
+| Connexion par la page de Google et de Microsoft (Outlook) | ✅ prête, enregistrement chez eux à faire ([docs/OAUTH.md](docs/OAUTH.md)) |
 | Notifications, installateurs, mises à jour | 🚧 |
 | Badge bleu des entreprises vérifiées | 🚧 |
 | Accès depuis un téléphone | 🚧 |

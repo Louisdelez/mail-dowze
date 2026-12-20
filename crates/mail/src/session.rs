@@ -1,5 +1,6 @@
 //! Connexion chiffrée à une boîte IMAP.
 
+use crate::oauth::Secret;
 use std::fmt;
 use std::future::Future;
 use std::sync::Arc;
@@ -184,18 +185,21 @@ impl Connector {
         username: &str,
         password: &Password,
     ) -> Result<Mailbox, Failure> {
+        let secret = crate::oauth::secret(self, password).await?;
         within(30, async {
-            client
-                .login(username, &password.0)
-                .await
-                .map_err(|(error, _)| match &error {
-                    // Refus passager, sans rapport avec le mot de passe.
-                    ImapError::No(text) if is_temporary(text) => Failure::Network(text.clone()),
-                    ImapError::No(_) | ImapError::Bad(_) | ImapError::Validate(_) => {
-                        Failure::Refused
-                    }
-                    _ => error.into(),
-                })
+            let signed = match secret {
+                Secret::Password(password) => client.login(username, &password.0).await,
+                Secret::Token(token) => {
+                    let line = Secret::xoauth2(username, &token);
+                    client.authenticate("XOAUTH2", XOAuth2(Some(line))).await
+                }
+            };
+            signed.map_err(|(error, _)| match &error {
+                // Refus passager, sans rapport avec le mot de passe.
+                ImapError::No(text) if is_temporary(text) => Failure::Network(text.clone()),
+                ImapError::No(_) | ImapError::Bad(_) | ImapError::Validate(_) => Failure::Refused,
+                _ => error.into(),
+            })
         })
         .await
     }
@@ -203,6 +207,18 @@ impl Connector {
 
 fn network(error: std::io::Error) -> Failure {
     Failure::Network(error.to_string())
+}
+
+/// Présente le jeton une fois. Un refus arrive d'abord comme une question, à laquelle on répond
+/// par une ligne vide pour obtenir le refus lui-même.
+struct XOAuth2(Option<String>);
+
+impl async_imap::Authenticator for XOAuth2 {
+    type Response = String;
+
+    fn process(&mut self, _challenge: &[u8]) -> String {
+        self.0.take().unwrap_or_default()
+    }
 }
 
 /// Demande au serveur de chiffrer la connexion avant d'échanger quoi que ce soit.

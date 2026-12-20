@@ -720,3 +720,66 @@ async fn archiver_et_jeter_se_voient_dans_la_boite() {
     assert!(app.messages.contains_key(&archived) && app.messages.len() == 3);
     app.close(false);
 }
+
+/// Fait ce que ferait le navigateur : ouvre la page du faux service, qui renvoie aussitôt à l'app.
+fn browser(address: &Address) -> impl Fn(String) + use<> {
+    let address = address.to_string();
+    move |url: String| {
+        let page = format!("{url}&essai_adresse={address}");
+        std::thread::spawn(move || {
+            let done = std::process::Command::new("curl")
+                .args(["-sSL", "--max-time", "20", "--cacert"])
+                .arg(setting("MAIL_DOWZE_EXTRA_CA"))
+                .arg(page)
+                .output()
+                .unwrap();
+            assert!(
+                done.status.success(),
+                "{}",
+                String::from_utf8_lossy(&done.stderr)
+            );
+        });
+    }
+}
+
+#[tokio::test]
+#[ignore = "demande un serveur local"]
+async fn la_connexion_par_la_page_du_service_ouvre_la_boite_et_l_envoi() {
+    use maildowze_core::provider::GOOGLE;
+
+    let address = new_address("page");
+    let connector = Connector::new(authorities());
+    let (found, kept) = crate::oauth::authorize(&connector, &GOOGLE, browser(&address))
+        .await
+        .unwrap();
+    assert_eq!(found, address);
+    assert!(crate::oauth::read(&kept).is_some());
+
+    let client = connector.open(&server()).await.unwrap();
+    let mut session = connector
+        .sign_in(client, &address.to_string(), &kept)
+        .await
+        .unwrap();
+    session.select("INBOX").await.unwrap();
+    // Un nouveau jeton d'une heure se demande avec le jeton durable.
+    crate::oauth::forget(&kept);
+    let post = crate::smtp::Post::open(&connector, &sender(), &address.to_string(), &kept)
+        .await
+        .unwrap();
+    post.close().await;
+
+    let revoked = crate::oauth::keep(&GOOGLE, "revoque");
+    let client = connector.open(&server()).await.unwrap();
+    let refused = connector
+        .sign_in(client, &address.to_string(), &revoked)
+        .await;
+    assert!(matches!(refused, Err(crate::session::Failure::Refused)));
+    let stolen = Password(format!("{}x", kept.0));
+    let client = connector.open(&server()).await.unwrap();
+    assert!(
+        connector
+            .sign_in(client, &address.to_string(), &stolen)
+            .await
+            .is_err()
+    );
+}

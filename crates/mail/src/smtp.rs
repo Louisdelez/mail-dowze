@@ -1,5 +1,6 @@
 //! Remise d'un mail au serveur d'envoi.
 
+use crate::oauth::Secret;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use maildowze_core::{Address, Password, Server};
@@ -73,7 +74,16 @@ impl Post {
         let hello = post.ask("EHLO [127.0.0.1]").await?;
         let hello = hello.accept("Le serveur d'envoi refuse la connexion")?;
         post.abilities = hello.lines.iter().map(|l| l.to_uppercase()).collect();
-        post.sign_in(username, password).await?;
+        let secret = crate::oauth::secret(connector, password)
+            .await
+            .map_err(|failure| match failure {
+                Failure::Refused => Refusal::Never(
+                    "Le service a retiré l'accès. Reconnecte la boîte dans « Gérer les boîtes »."
+                        .into(),
+                ),
+                _ => Refusal::Unreachable,
+            })?;
+        post.sign_in(username, &secret).await?;
         Ok(post)
     }
 
@@ -84,9 +94,27 @@ impl Post {
         })
     }
 
-    async fn sign_in(&mut self, username: &str, password: &Password) -> Result<(), Refusal> {
+    async fn sign_in(&mut self, username: &str, secret: &Secret) -> Result<(), Refusal> {
         let methods = self.ability("AUTH").unwrap_or_default().to_owned();
         let has = |name: &str| methods.split([' ', '=']).any(|m| m == name);
+        let password = match secret {
+            Secret::Password(password) => password,
+            Secret::Token(token) => {
+                let line = crate::oauth::smtp_line(username, token);
+                let mut reply = self.ask(&format!("AUTH XOAUTH2 {line}")).await?;
+                // Un refus arrive d'abord comme une question, à laquelle on répond à vide.
+                if reply.code == 334 {
+                    reply = self.ask("").await?;
+                }
+                return match reply.code {
+                    235 => Ok(()),
+                    400..500 => Err(Refusal::Later(reply.text())),
+                    _ => Err(Refusal::Never(
+                        "Le serveur d'envoi refuse l'accès donné par la page du service.".into(),
+                    )),
+                };
+            }
+        };
         let reply = if has("PLAIN") || !has("LOGIN") {
             let secret = STANDARD.encode(format!("\0{username}\0{}", password.0));
             self.ask(&format!("AUTH PLAIN {secret}")).await?
