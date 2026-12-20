@@ -7,7 +7,8 @@ use std::path::Path;
 
 use chrono::DateTime;
 use maildowze_core::{
-    Address, Attachment, AuthStatus, Direction, Message, Origin, Preferences, Security, Server,
+    Address, Attachment, AuthStatus, Delivery, Direction, Message, Origin, Preferences, Security,
+    Server,
 };
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 
@@ -73,13 +74,54 @@ CREATE TABLE settings (name TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID
 ALTER TABLE accounts ADD COLUMN starttls INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE accounts ADD COLUMN username TEXT;
 ",
+    "
+ALTER TABLE accounts ADD COLUMN sender TEXT;
+ALTER TABLE messages ADD COLUMN mail_id TEXT;
+ALTER TABLE messages ADD COLUMN title TEXT;
+-- Autres participants. Absent pour un mail rangé avant que l'app les retienne.
+ALTER TABLE messages ADD COLUMN others TEXT;
+ALTER TABLE messages ADD COLUMN quote TEXT;
+-- Déplacement demandé ici, que le serveur ne connaît pas encore.
+ALTER TABLE messages ADD COLUMN moving INTEGER;
+CREATE TABLE outbox (
+    message INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+    stage INTEGER NOT NULL,
+    due INTEGER NOT NULL,
+    tries INTEGER NOT NULL DEFAULT 0,
+    failure TEXT,
+    recipients TEXT NOT NULL,
+    raw BLOB NOT NULL
+);
+-- Les mails seront relus une fois, pour connaître leurs participants.
+DELETE FROM places;
+",
 ];
+
+/// Étapes d'un message qui part.
+mod stage {
+    pub const WAITING: u8 = 0;
+    /// En cours de remise : s'il reste là, personne ne sait s'il est parti.
+    pub const LEAVING: u8 = 1;
+    /// Parti, mais pas encore rangé dans les messages envoyés de la boîte.
+    pub const SENT: u8 = 2;
+    pub const FAILED: u8 = 3;
+    /// Rangé : attend d'être revu sur le serveur.
+    pub const FILED: u8 = 4;
+}
+
+/// Un message resté sans réponse du serveur ne doit pas partir deux fois.
+pub const UNSURE: &str = "La connexion a coupé pendant l'envoi. Il est peut-être déjà parti : vérifie avant de réessayer.";
+
+/// Temps laissé à un message envoyé pour apparaître sur le serveur.
+const SETTLING: i64 = 24 * 3600;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Account {
     pub id: i64,
     pub address: Address,
     pub server: Server,
+    /// Serveur d'envoi, une fois connu.
+    pub sender: Option<Server>,
     /// Moment de la première connexion : ce qui est plus ancien fait partie de l'historique.
     pub connected_at: i64,
 }
@@ -98,8 +140,23 @@ pub struct StoredFile {
 pub struct Arrival {
     pub uid: u32,
     pub print: String,
+    pub mail_id: Option<String>,
+    /// Objet complet, pour y répondre sous le même titre.
+    pub title: Option<String>,
     pub message: Message,
     pub files: Vec<StoredFile>,
+}
+
+/// Message prêt à partir.
+#[derive(Clone, Debug)]
+pub struct Parcel {
+    pub message: u64,
+    pub recipients: Vec<Address>,
+    pub raw: Vec<u8>,
+    /// Moment du départ, en secondes.
+    pub due: i64,
+    /// Refus passagers du serveur.
+    pub tries: u32,
 }
 
 /// Où retrouver un mail sur le serveur.
@@ -135,6 +192,10 @@ impl Storage {
         db.pragma_update(None, "foreign_keys", true)?;
         let mut storage = Self { db };
         storage.upgrade()?;
+        storage.db.execute(
+            "UPDATE outbox SET stage = ?1, failure = ?2 WHERE stage = ?3",
+            params![stage::FAILED, UNSURE, stage::LEAVING],
+        )?;
         Ok(storage)
     }
 
@@ -155,7 +216,7 @@ impl Storage {
 
     pub fn accounts(&self) -> Result<Vec<Account>> {
         let mut query = self.db.prepare(
-            "SELECT id, address, host, port, connected_at, starttls, username
+            "SELECT id, address, host, port, connected_at, starttls, username, sender
              FROM accounts ORDER BY id",
         )?;
         let rows = query.query_map([], |r| {
@@ -172,6 +233,9 @@ impl Storage {
                     },
                     username: r.get(6)?,
                 },
+                sender: r
+                    .get::<_, Option<String>>(7)?
+                    .and_then(|text| serde_json::from_str(&text).ok()),
                 connected_at: r.get(4)?,
             })
         })?;
@@ -198,6 +262,14 @@ impl Storage {
             .into_iter()
             .find(|a| a.address == *address)
             .ok_or(Error::QueryReturnedNoRows)
+    }
+
+    pub fn save_sender(&self, account: i64, sender: &Server) -> Result<()> {
+        self.db.execute(
+            "UPDATE accounts SET sender = ?2 WHERE id = ?1",
+            params![account, to_json(sender)?],
+        )?;
+        Ok(())
     }
 
     /// Retire un compte et ses messages de cet ordinateur. La boîte d'origine n'est pas touchée.
@@ -231,8 +303,7 @@ impl Storage {
     }
 
     pub fn save_preferences(&self, preferences: &Preferences) -> Result<()> {
-        let text = serde_json::to_string(preferences)
-            .map_err(|e| Error::ToSqlConversionFailure(e.into()))?;
+        let text = to_json(preferences)?;
         self.db.execute(
             "INSERT OR REPLACE INTO settings (name, value) VALUES ('preferences', ?1)",
             [text],
@@ -257,15 +328,21 @@ impl Storage {
 
         let mut query = self.db.prepare(
             "SELECT messages.id, messages.address, outgoing, auth, origin, subject, text, links, at, read,
-                    accounts.address
-             FROM messages JOIN accounts ON accounts.id = messages.account",
+                    accounts.address, others, quote, stage, failure
+             FROM messages JOIN accounts ON accounts.id = messages.account
+             LEFT JOIN outbox ON message = messages.id
+             WHERE moving IS NOT ?1",
         )?;
-        let rows = query.query_map([], |r| {
+        let rows = query.query_map([Destination::Trash as u8], |r| {
             let id = r.get(0)?;
             Ok(Message {
                 id,
                 account: address(r, 10)?,
                 address: address(r, 1)?,
+                others: match r.get_ref(11)? {
+                    rusqlite::types::ValueRef::Null => Vec::new(),
+                    _ => json(r, 11)?,
+                },
                 direction: if r.get(2)? {
                     Direction::Outgoing
                 } else {
@@ -283,10 +360,18 @@ impl Storage {
                 },
                 subject: r.get(5)?,
                 text: r.get(6)?,
+                quote: r.get(12)?,
                 links: json(r, 7)?,
                 attachments: attachments.remove(&id).unwrap_or_default(),
                 at: DateTime::from_timestamp(r.get(8)?, 0).unwrap_or_default(),
                 read: r.get(9)?,
+                delivery: match r.get::<_, Option<u8>>(13)? {
+                    Some(stage::WAITING | stage::LEAVING) => Delivery::Waiting,
+                    Some(stage::FAILED) => {
+                        Delivery::Failed(r.get::<_, Option<String>>(14)?.unwrap_or_default())
+                    }
+                    _ => Delivery::Done,
+                },
             })
         })?;
         rows.collect()
@@ -328,7 +413,7 @@ impl Storage {
         let tx = self.db.transaction()?;
         let mut changed = Vec::new();
         for arrival in batch {
-            if let Some(message) = insert(&tx, account, folder, arrival)? {
+            if let Some(message) = insert(&tx, account, Some(folder), arrival)? {
                 changed.push(message);
             }
         }
@@ -366,14 +451,170 @@ impl Storage {
     }
 
     /// Retire les messages qui ne sont plus nulle part sur le serveur.
-    pub fn sweep(&self, account: i64) -> Result<Vec<u64>> {
-        const GONE: &str = "account = ?1 AND id NOT IN (SELECT message FROM places)";
+    ///
+    /// Un message qui attend son départ, ou qui vient de partir, n'y est pas encore.
+    pub fn sweep(&self, account: i64, now: i64) -> Result<Vec<u64>> {
+        self.db.execute(
+            "DELETE FROM outbox WHERE stage IN (?1, ?2)
+             AND (due < ?3 OR message IN (SELECT message FROM places))",
+            params![stage::SENT, stage::FILED, now - SETTLING],
+        )?;
+        const GONE: &str = "account = ?1 AND id NOT IN (SELECT message FROM places)
+             AND id NOT IN (SELECT message FROM outbox)";
         let ids = self.ids(&format!("SELECT id FROM messages WHERE {GONE}"), account)?;
         if !ids.is_empty() {
             self.db
                 .execute(&format!("DELETE FROM messages WHERE {GONE}"), [account])?;
         }
         Ok(ids)
+    }
+
+    // Envoi
+
+    /// Met un message en attente de départ.
+    pub fn queue(
+        &mut self,
+        account: i64,
+        arrival: Arrival,
+        recipients: &[Address],
+        raw: &[u8],
+        due: i64,
+    ) -> Result<Message> {
+        let tx = self.db.transaction()?;
+        let mut message = insert(&tx, account, None, arrival)?.ok_or(Error::QueryReturnedNoRows)?;
+        tx.execute(
+            "INSERT INTO outbox (message, stage, due, recipients, raw) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![message.id, stage::WAITING, due, to_json(&recipients)?, raw],
+        )?;
+        tx.commit()?;
+        message.delivery = Delivery::Waiting;
+        Ok(message)
+    }
+
+    /// Prochain message à envoyer depuis ce compte, même si son heure n'est pas venue.
+    pub fn next_parcel(&self, account: i64) -> Result<Option<Parcel>> {
+        self.db
+            .query_row(
+                "SELECT message, recipients, raw, due, tries FROM outbox
+                 JOIN messages ON id = message
+                 WHERE account = ?1 AND stage = ?2 ORDER BY due, message LIMIT 1",
+                params![account, stage::WAITING],
+                |r| {
+                    Ok(Parcel {
+                        message: r.get(0)?,
+                        recipients: json(r, 1)?,
+                        raw: r.get(2)?,
+                        due: r.get(3)?,
+                        tries: r.get(4)?,
+                    })
+                },
+            )
+            .optional()
+    }
+
+    fn set_stage(&self, message: u64, from: &[u8], to: u8, due: i64) -> Result<bool> {
+        let from = from.iter().map(u8::to_string).collect::<Vec<_>>().join(",");
+        let changed = self.db.execute(
+            &format!("UPDATE outbox SET stage = ?2, due = ?3, failure = NULL WHERE message = ?1 AND stage IN ({from})"),
+            params![message, to, due],
+        )?;
+        Ok(changed > 0)
+    }
+
+    /// Annonce un départ. Rend `false` si l'utilisateur vient de reprendre le message.
+    pub fn leaving(&self, message: u64, now: i64) -> Result<bool> {
+        self.set_stage(message, &[stage::WAITING], stage::LEAVING, now)
+    }
+
+    pub fn sent(&self, message: u64, now: i64) -> Result<()> {
+        self.set_stage(message, &[stage::LEAVING], stage::SENT, now)?;
+        Ok(())
+    }
+
+    /// Remet un message en attente jusqu'à cette heure.
+    pub fn postpone(&self, message: u64, due: i64, refused: bool) -> Result<()> {
+        self.set_stage(message, &[stage::LEAVING], stage::WAITING, due)?;
+        if refused {
+            self.db.execute(
+                "UPDATE outbox SET tries = tries + 1 WHERE message = ?1",
+                [message],
+            )?;
+        }
+        Ok(())
+    }
+
+    pub fn failed(&self, message: u64, reason: &str) -> Result<()> {
+        self.db.execute(
+            "UPDATE outbox SET stage = ?2, failure = ?3 WHERE message = ?1",
+            params![message, stage::FAILED, reason],
+        )?;
+        Ok(())
+    }
+
+    pub fn retry(&self, message: u64, now: i64) -> Result<bool> {
+        self.db
+            .execute("UPDATE outbox SET tries = 0 WHERE message = ?1", [message])?;
+        self.set_stage(message, &[stage::FAILED], stage::WAITING, now)
+    }
+
+    /// Reprend un message qui n'est pas parti. `None` s'il est trop tard.
+    pub fn take_back(&mut self, message: u64) -> Result<Option<(String, Vec<u8>)>> {
+        let tx = self.db.transaction()?;
+        let found = tx
+            .query_row(
+                "SELECT text, raw FROM outbox JOIN messages ON id = message
+                 WHERE message = ?1 AND stage IN (?2, ?3)",
+                params![message, stage::WAITING, stage::FAILED],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        if found.is_some() {
+            tx.execute("DELETE FROM messages WHERE id = ?1", [message])?;
+        }
+        tx.commit()?;
+        Ok(found)
+    }
+
+    /// Messages partis, à ranger dans les messages envoyés : identifiant, mail et heure.
+    pub fn to_file(&self, account: i64) -> Result<Vec<(u64, String, Vec<u8>)>> {
+        let mut query = self.db.prepare_cached(
+            "SELECT message, mail_id, raw FROM outbox JOIN messages ON id = message
+             WHERE account = ?1 AND stage = ?2 AND message NOT IN (SELECT message FROM places)",
+        )?;
+        query
+            .query_map(params![account, stage::SENT], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })?
+            .collect()
+    }
+
+    pub fn filed(&self, message: u64, now: i64) -> Result<()> {
+        self.set_stage(message, &[stage::SENT], stage::FILED, now)?;
+        Ok(())
+    }
+
+    /// Mail d'un message écrit ici, tant que la boîte n'en a pas de copie.
+    pub fn parcel(&self, message: u64) -> Result<Option<Vec<u8>>> {
+        self.db
+            .query_row(
+                "SELECT raw FROM outbox WHERE message = ?1",
+                [message],
+                |r| r.get(0),
+            )
+            .optional()
+    }
+
+    /// Identifiant et objet d'un mail, pour y répondre.
+    pub fn thread(&self, message: u64) -> Result<(Option<String>, Option<String>)> {
+        let found = self
+            .db
+            .query_row(
+                "SELECT mail_id, title FROM messages WHERE id = ?1",
+                [message],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        Ok(found.unwrap_or_default())
     }
 
     pub fn count(&self, account: i64) -> Result<usize> {
@@ -493,53 +734,104 @@ impl Storage {
     }
 }
 
+/// Où l'utilisateur envoie un message rangé ailleurs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Destination {
+    Archive = 1,
+    Trash = 2,
+    Inbox = 3,
+}
+
 fn insert(
     tx: &Transaction<'_>,
     account: i64,
-    folder: i64,
+    folder: Option<i64>,
     arrival: Arrival,
 ) -> Result<Option<Message>> {
     let Arrival {
         uid,
         print,
+        mail_id,
+        title,
         mut message,
         files,
     } = arrival;
+    let others = to_json(&message.others)?;
     let outgoing = message.direction == Direction::Outgoing;
-    let known: Option<(u64, bool, bool, bool)> = tx
+    let mut known: Option<(u64, bool, bool, bool, bool)> = tx
         .prepare_cached(
-            "SELECT id, outgoing, origin = 2, read FROM messages WHERE account = ?1 AND print = ?2",
+            "SELECT id, outgoing, origin = 2, read, others IS NULL
+             FROM messages WHERE account = ?1 AND print = ?2",
         )?
         .query_row(params![account, print], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
         })
         .optional()?;
+    if known.is_none() && outgoing && folder.is_some() {
+        // Certains services changent l'identifiant d'un mail en l'envoyant.
+        let twin: Option<u64> = tx
+            .prepare_cached(
+                "SELECT id FROM messages JOIN outbox ON message = id
+                 WHERE account = ?1 AND stage IN (?2, ?3) AND address = ?4 AND title IS ?5
+                 AND abs(at - ?6) < 300 AND id NOT IN (SELECT message FROM places)
+                 ORDER BY id LIMIT 1",
+            )?
+            .query_row(
+                params![
+                    account,
+                    stage::SENT,
+                    stage::FILED,
+                    message.address.to_string(),
+                    title,
+                    message.at.timestamp()
+                ],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if let Some(id) = twin {
+            tx.execute(
+                "UPDATE messages SET print = ?2, mail_id = ?3 WHERE id = ?1",
+                params![id, print, mail_id],
+            )?;
+            known = Some((id, true, false, true, false));
+        }
+    }
     let place = |id: u64| {
+        let Some(folder) = folder else {
+            return Ok(0);
+        };
         tx.prepare_cached(
             "INSERT OR REPLACE INTO places (folder, uid, message) VALUES (?1, ?2, ?3)",
         )?
         .execute(params![folder, uid, id])
     };
-    if let Some((id, known_outgoing, known_spam, known_read)) = known {
+    if let Some((id, known_outgoing, known_spam, known_read, incomplete)) = known {
         place(id)?;
+        if incomplete {
+            tx.execute(
+                "UPDATE messages SET others = ?2, mail_id = ?3, title = ?4 WHERE id = ?1",
+                params![id, others, mail_id, title],
+            )?;
+        }
+        let now_shared = incomplete && !message.others.is_empty();
         let rescued = known_spam && message.origin != Origin::Spam;
         // Un mail envoyé à soi-même existe deux fois : la copie envoyée l'emporte. De même, un
         // mail sorti des spams par l'utilisateur n'en est plus un.
         let newly_read = message.read && !known_read;
         message.read |= known_read;
-        if !(rescued || newly_read || outgoing && !known_outgoing) {
+        if !(rescued || newly_read || now_shared || outgoing && !known_outgoing) {
             return Ok(None);
         }
         tx.execute("DELETE FROM attachments WHERE message = ?1", [id])?;
         message.id = id;
     }
 
-    let links = serde_json::to_string(&message.links)
-        .map_err(|e| Error::ToSqlConversionFailure(e.into()))?;
+    let links = to_json(&message.links)?;
     tx.prepare_cached(
         "INSERT INTO messages
-         (id, account, print, address, outgoing, auth, origin, subject, text, links, at, read)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+         (id, account, print, address, outgoing, auth, origin, subject, text, links, at, read,
+          others, mail_id, title, quote)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
          ON CONFLICT (id) DO UPDATE SET address = ?4, outgoing = ?5, auth = ?6, origin = ?7,
          read = ?12",
     )?
@@ -564,14 +856,17 @@ fn insert(
         links,
         message.at.timestamp(),
         message.read,
+        others,
+        mail_id,
+        title,
+        message.quote,
     ])?;
     if known.is_none() {
         message.id = tx.last_insert_rowid() as u64;
         place(message.id)?;
     }
     for (position, file) in files.iter().enumerate() {
-        let details = serde_json::to_string(&file.attachment)
-            .map_err(|e| Error::ToSqlConversionFailure(e.into()))?;
+        let details = to_json(&file.attachment)?;
         tx.prepare_cached(
             "INSERT INTO attachments (message, position, part, mime, details, content)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
@@ -594,6 +889,10 @@ fn broken(column: usize, error: impl std::error::Error + Send + Sync + 'static) 
 
 fn address(row: &Row<'_>, column: usize) -> Result<Address> {
     Address::parse(&row.get::<_, String>(column)?).map_err(|e| broken(column, e))
+}
+
+fn to_json(value: &impl serde::Serialize) -> Result<String> {
+    serde_json::to_string(value).map_err(|e| Error::ToSqlConversionFailure(e.into()))
 }
 
 fn json<T: serde::de::DeserializeOwned>(row: &Row<'_>, column: usize) -> Result<T> {
@@ -626,15 +925,19 @@ mod tests {
         Arrival {
             uid,
             print: print.into(),
+            mail_id: Some(format!("{print}@exemple.ch")),
+            title: Some("Contrat".into()),
             message: Message {
                 id: 0,
                 account: Address::parse("moi@dowze.ch").unwrap(),
                 address: Address::parse("marie@exemple.ch").unwrap(),
+                others: vec![Address::parse("paul@exemple.ch").unwrap()],
                 direction: Direction::Incoming,
                 auth: AuthStatus::Unchecked,
                 origin: Origin::Archive,
                 subject: Some("Contrat".into()),
                 text: "SECRET-TRES-RECONNAISSABLE".into(),
+                quote: None,
                 links: vec![Link {
                     label: "Voir".into(),
                     domain: "exemple.ch".into(),
@@ -648,6 +951,7 @@ mod tests {
                 }],
                 at: DateTime::from_timestamp(1_000, 0).unwrap(),
                 read: false,
+                delivery: Delivery::Done,
             },
             files: vec![StoredFile {
                 attachment: Attachment {
@@ -747,7 +1051,7 @@ mod tests {
         assert_eq!((first.len(), again.len()), (2, 0));
 
         storage.forget(inbox, &[1, 2]).unwrap();
-        assert_eq!(storage.sweep(account.id).unwrap(), [first[1].id]);
+        assert_eq!(storage.sweep(account.id, 0).unwrap(), [first[1].id]);
         assert_eq!(storage.places(first[0].id).unwrap()[0].folder, "Archive");
         assert_eq!(storage.count(account.id).unwrap(), 1);
     }
@@ -764,7 +1068,7 @@ mod tests {
         let again = storage
             .store(account.id, inbox, vec![arrival(50, "a")])
             .unwrap();
-        assert!(again.is_empty() && storage.sweep(account.id).unwrap().is_empty());
+        assert!(again.is_empty() && storage.sweep(account.id, 0).unwrap().is_empty());
     }
 
     #[test]
@@ -818,6 +1122,106 @@ mod tests {
         storage.reads_sent(&[id]).unwrap();
         assert!(storage.unsent_reads(account.id).unwrap().is_empty());
         assert_eq!(storage.known(inbox).unwrap()[&3], (id, Some(true)));
+    }
+
+    fn outgoing(print: &str) -> Arrival {
+        let mut arrival = arrival(0, print);
+        arrival.message.direction = Direction::Outgoing;
+        arrival.message.quote = Some("Samedi ?".into());
+        arrival
+    }
+
+    #[test]
+    fn un_message_attend_part_puis_se_range() {
+        let folder = Folder::new("envoi");
+        let (mut storage, account, _) = opened(&folder);
+        let to = [Address::parse("marie@exemple.ch").unwrap()];
+        let queued = storage
+            .queue(account.id, outgoing("a"), &to, b"mail", 10)
+            .unwrap();
+        assert_eq!(queued.delivery, Delivery::Waiting);
+        assert_eq!(storage.messages().unwrap(), [queued.clone()]);
+        let parcel = storage.next_parcel(account.id).unwrap().unwrap();
+        assert_eq!(
+            (parcel.recipients, parcel.raw),
+            (to.to_vec(), b"mail".to_vec())
+        );
+
+        assert!(storage.leaving(queued.id, 10).unwrap());
+        // Trop tard pour le reprendre.
+        assert!(storage.take_back(queued.id).unwrap().is_none());
+        storage.postpone(queued.id, 70, true).unwrap();
+        assert_eq!(storage.next_parcel(account.id).unwrap().unwrap().tries, 1);
+        assert!(storage.leaving(queued.id, 70).unwrap());
+        storage.sent(queued.id, 70).unwrap();
+        assert_eq!(storage.messages().unwrap()[0].delivery, Delivery::Done);
+        assert!(storage.next_parcel(account.id).unwrap().is_none());
+        assert_eq!(storage.to_file(account.id).unwrap().len(), 1);
+        storage.filed(queued.id, 70).unwrap();
+
+        // Pas encore revu sur le serveur : il reste affiché. Revu : aucun doublon.
+        assert!(storage.sweep(account.id, 100).unwrap().is_empty());
+        let sent = storage.folder(account.id, "Sent", 1).unwrap();
+        let mut copy = outgoing("identifiant changé");
+        copy.uid = 3;
+        assert!(
+            storage
+                .store(account.id, sent, vec![copy])
+                .unwrap()
+                .is_empty()
+        );
+        assert!(storage.sweep(account.id, 100).unwrap().is_empty());
+        assert!(storage.parcel(queued.id).unwrap().is_none());
+        assert_eq!(storage.count(account.id).unwrap(), 1);
+    }
+
+    #[test]
+    fn un_message_se_reprend_tant_qu_il_n_est_pas_parti() {
+        let folder = Folder::new("reprendre");
+        let (mut storage, account, _) = opened(&folder);
+        let first = storage
+            .queue(account.id, outgoing("a"), &[], b"un", 10)
+            .unwrap();
+        let (text, raw) = storage.take_back(first.id).unwrap().unwrap();
+        assert_eq!(
+            (text.as_str(), raw),
+            ("SECRET-TRES-RECONNAISSABLE", b"un".to_vec())
+        );
+        assert_eq!(storage.count(account.id).unwrap(), 0);
+
+        // Coupure pendant la remise : l'app ne l'envoie pas deux fois d'elle-même.
+        let second = storage
+            .queue(account.id, outgoing("b"), &[], b"deux", 10)
+            .unwrap();
+        storage.leaving(second.id, 10).unwrap();
+        drop(storage);
+        let storage = Storage::open(&folder.0.join("base"), &[7; 32]).unwrap();
+        assert!(storage.next_parcel(account.id).unwrap().is_none());
+        assert_eq!(
+            storage.messages().unwrap()[0].delivery,
+            Delivery::Failed(UNSURE.into())
+        );
+        assert!(storage.retry(second.id, 20).unwrap());
+        assert!(storage.next_parcel(account.id).unwrap().is_some());
+    }
+
+    #[test]
+    fn un_ancien_message_retrouve_ses_participants() {
+        let folder = Folder::new("participants");
+        let (mut storage, account, inbox) = opened(&folder);
+        let stored = storage
+            .store(account.id, inbox, vec![arrival(1, "a")])
+            .unwrap();
+        storage
+            .db
+            .execute_batch("UPDATE messages SET others = NULL; DELETE FROM places;")
+            .unwrap();
+        assert!(storage.messages().unwrap()[0].others.is_empty());
+        let again = storage
+            .store(account.id, inbox, vec![arrival(1, "a")])
+            .unwrap();
+        assert_eq!(again, stored);
+        assert_eq!(storage.messages().unwrap(), stored);
     }
 
     #[test]

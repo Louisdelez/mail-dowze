@@ -5,7 +5,9 @@ use chrono::{DateTime, Duration, Utc};
 use crate::address::Address;
 use crate::directory::{Brand, BrandDomain, Certification, Directory};
 use crate::inbox::Inbox;
-use crate::message::{Attachment, AuthStatus, Direction, Link, MediaKind, Message, Origin};
+use crate::message::{
+    Attachment, AuthStatus, Delivery, Direction, Link, MediaKind, Message, Origin,
+};
 
 fn landscape() -> String {
     let svg = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 480 320'>\
@@ -43,19 +45,23 @@ pub fn inbox(now: DateTime<Utc>) -> Inbox {
     }]));
 
     let [home, work] = accounts();
+    inbox.own([home.clone(), work.clone()]);
     let message = |from: &str, minutes_ago: i64, text: &str| Message {
         id: 0,
         account: home.clone(),
         address: Address::parse(from).expect("adresse d'exemple valide"),
+        others: vec![],
         direction: Direction::Incoming,
         auth: AuthStatus::Verified,
         origin: Origin::Live,
         subject: None,
         text: text.into(),
+        quote: None,
         links: vec![],
         attachments: vec![],
         at: now - Duration::minutes(minutes_ago),
         read: true,
+        delivery: Delivery::Done,
     };
     let sent = |to: &str, minutes_ago: i64, text: &str| Message {
         direction: Direction::Outgoing,

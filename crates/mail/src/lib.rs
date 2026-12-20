@@ -4,10 +4,13 @@ mod compose;
 mod discover;
 mod download;
 mod folders;
+mod postman;
 #[cfg(test)]
 mod server_tests;
 mod session;
+mod smtp;
 mod sync;
+mod write;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -17,7 +20,9 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use chrono::Utc;
 use futures::future::join_all;
-use maildowze_core::{Address, Command, ConnectError, Event, Password, Server};
+use maildowze_core::{
+    Address, Command, ConnectError, Delivery, Event, OutgoingFile, Password, Server, UNDO_SECONDS,
+};
 use maildowze_storage::{Account, Storage};
 use maildowze_trust::Checker;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
@@ -27,8 +32,10 @@ pub use maildowze_storage::Vault;
 pub use rustls_pki_types::CertificateDer;
 
 use crate::discover::Found;
+use crate::postman::Postman;
 use crate::session::{Connector, Failure};
 use crate::sync::{Emit, Follower, Job, Shared, lock};
+use crate::write::Thread;
 
 pub struct Config {
     /// Dossier de la base chiffrée.
@@ -83,12 +90,32 @@ struct Engine {
     connector: Connector,
     checker: Arc<Checker>,
     emit: Emit,
-    followers: HashMap<i64, (UnboundedSender<Job>, AbortHandle)>,
+    links: HashMap<i64, Link>,
     tasks: JoinSet<()>,
 }
 
+/// Ce qui tourne pour une boîte : la synchronisation et l'envoi.
+struct Link {
+    jobs: UnboundedSender<Job>,
+    wake: UnboundedSender<()>,
+    tasks: [AbortHandle; 2],
+}
+
+impl Drop for Link {
+    fn drop(&mut self) {
+        for task in &self.tasks {
+            task.abort();
+        }
+    }
+}
+
 /// Boîte dont le mot de passe vient d'être accepté.
-type Accepted = (Address, Password, Server);
+struct Accepted {
+    address: Address,
+    password: Password,
+    server: Server,
+    sender: Option<Server>,
+}
 
 async fn run(
     config: Config,
@@ -125,7 +152,7 @@ async fn run(
         connector: Connector::new(config.extra_authorities),
         checker: Arc::new(Checker::new()?),
         emit,
-        followers: HashMap::new(),
+        links: HashMap::new(),
         tasks: JoinSet::new(),
     };
     for account in accounts {
@@ -143,16 +170,14 @@ async fn run(
     loop {
         tokio::select! {
             command = commands.recv() => match command {
-                Some(Command::Connect { address, password, server }) => {
-                    engine.try_connect(address, password, server, accepted_sender.clone());
+                Some(Command::Connect { address, password, server, sender }) => {
+                    engine.try_connect(address, password, server, sender, accepted_sender.clone());
                 }
                 Some(command) => engine.execute(command),
                 // L'interface est fermée.
                 None => return Ok(()),
             },
-            Some((address, password, server)) = accepted.recv() => {
-                engine.welcome(address, password, server);
-            }
+            Some(accepted) = accepted.recv() => engine.welcome(accepted),
             Some(_) = engine.tasks.join_next() => {}
         }
     }
@@ -160,8 +185,18 @@ async fn run(
 
 impl Engine {
     fn follow(&mut self, account: Account, password: Password) {
-        let (sender, jobs) = unbounded_channel();
+        let (job_sender, jobs) = unbounded_channel();
+        let (wake, woken) = unbounded_channel();
         let id = account.id;
+        let postman = Postman {
+            account: account.clone(),
+            password: password.clone(),
+            storage: self.storage.clone(),
+            connector: self.connector.clone(),
+            emit: self.emit.clone(),
+            wake: woken,
+            follower: job_sender.clone(),
+        };
         let follower = Follower {
             account,
             password,
@@ -172,11 +207,20 @@ impl Engine {
             emit: self.emit.clone(),
             jobs,
             attempts: HashMap::new(),
+            folders: Vec::new(),
         };
-        let handle = self.tasks.spawn(follower.run());
-        if let Some((_, previous)) = self.followers.insert(id, (sender, handle)) {
-            previous.abort();
-        }
+        // L'ancienne synchronisation s'arrête avant que la nouvelle commence.
+        self.links.remove(&id);
+        let tasks = [
+            self.tasks.spawn(follower.run()),
+            self.tasks.spawn(postman.run()),
+        ];
+        let link = Link {
+            jobs: job_sender,
+            wake,
+            tasks,
+        };
+        self.links.insert(id, link);
     }
 
     /// Essaie une nouvelle boîte sans rien enregistrer tant que le mot de passe n'est pas accepté.
@@ -185,6 +229,7 @@ impl Engine {
         address: Address,
         password: Password,
         server: Option<Server>,
+        sender: Option<Server>,
         accepted: UnboundedSender<Accepted>,
     ) {
         // Nouveau mot de passe d'une boîte déjà connue : son serveur ne change pas.
@@ -197,23 +242,40 @@ impl Engine {
         self.tasks.spawn(async move {
             match sign_in(&connector, &address, &password, server).await {
                 Ok((server, password)) => {
-                    let _ = accepted.send((address, password, server));
+                    let _ = accepted.send(Accepted {
+                        address,
+                        password,
+                        server,
+                        sender,
+                    });
                 }
                 Err(error) => emit(Event::ConnectFailed(error)),
             }
         });
     }
 
-    fn welcome(&mut self, address: Address, password: Password, server: Server) {
+    fn welcome(&mut self, accepted: Accepted) {
+        let Accepted {
+            address,
+            password,
+            server,
+            sender,
+        } = accepted;
         let saved = self
             .vault
             .save_password(&address, &password)
-            .map_err(|e| e.to_string())
+            .map_err(Into::into)
             .and_then(|()| {
-                lock(&self.storage)
-                    .save_account(&address, &server, Utc::now().timestamp())
-                    .map_err(|e| e.to_string())
-            });
+                let storage = lock(&self.storage);
+                let mut account =
+                    storage.save_account(&address, &server, Utc::now().timestamp())?;
+                if let Some(sender) = sender {
+                    storage.save_sender(account.id, &sender)?;
+                    account.sender = Some(sender);
+                }
+                Ok(account)
+            })
+            .map_err(|e: Box<dyn std::error::Error>| e.to_string());
         match saved {
             Ok(account) => {
                 (self.emit)(Event::Connected(address));
@@ -239,9 +301,7 @@ impl Engine {
                 let Some(account) = accounts.into_iter().find(|a| a.address == address) else {
                     return Ok(());
                 };
-                if let Some((_, handle)) = self.followers.remove(&account.id) {
-                    handle.abort();
-                }
+                self.links.remove(&account.id);
                 let removed = lock(&self.storage)
                     .remove_account(account.id)
                     .map_err(text)?;
@@ -253,9 +313,77 @@ impl Engine {
             }
             Command::MarkRead(ids) => {
                 lock(&self.storage).mark_read(&ids).map_err(text)?;
-                for (jobs, _) in self.followers.values() {
-                    let _ = jobs.send(Job::Reads);
+                for link in self.links.values() {
+                    let _ = link.jobs.send(Job::Reads);
                 }
+            }
+            Command::SetSender(address, sender) => {
+                let account = self.account(&address)?;
+                lock(&self.storage)
+                    .save_sender(account.id, &sender)
+                    .map_err(text)?;
+                // Le facteur repart avec ce réglage.
+                if let Ok(Some(password)) = self.vault.password(&address) {
+                    let account = self.account(&address)?;
+                    self.follow(account, password);
+                }
+            }
+            Command::Send(outgoing) => {
+                let account = self.account(&outgoing.account)?;
+                let message = {
+                    let mut storage = lock(&self.storage);
+                    let name = storage.preferences().map_err(text)?.name;
+                    let (mail_id, title) = match outgoing.follows {
+                        Some(id) => storage.thread(id).map_err(text)?,
+                        None => (None, None),
+                    };
+                    let now = Utc::now();
+                    let raw = write::write(&outgoing, &name, &Thread { mail_id, title }, now)?;
+                    let arrival = compose::written(&outgoing, &raw, &account);
+                    storage
+                        .queue(
+                            account.id,
+                            arrival,
+                            &outgoing.to,
+                            &raw,
+                            now.timestamp() + UNDO_SECONDS,
+                        )
+                        .map_err(text)?
+                };
+                (self.emit)(Event::Messages(vec![message]));
+                self.wake(account.id);
+            }
+            Command::Retry(id) => {
+                let now = Utc::now().timestamp();
+                if lock(&self.storage).retry(id, now).map_err(text)? {
+                    (self.emit)(Event::Delivery(id, Delivery::Waiting));
+                }
+                for id in self.links.keys() {
+                    self.wake(*id);
+                }
+            }
+            Command::Cancel(id) => {
+                let back = lock(&self.storage).take_back(id).map_err(text)?;
+                let Some((written, raw)) = back else {
+                    return Err("Trop tard : ce message est déjà parti.".into());
+                };
+                let files = maildowze_extract::read(&raw)
+                    .unwrap_or_default()
+                    .files
+                    .into_iter()
+                    .filter_map(|file| {
+                        Some(OutgoingFile {
+                            name: file.attachment.name,
+                            mime: file.mime,
+                            content: Arc::new(maildowze_extract::file(&raw, file.part)?),
+                        })
+                    })
+                    .collect();
+                (self.emit)(Event::Returned {
+                    id,
+                    text: written,
+                    files,
+                });
             }
             Command::Save(preferences) => lock(&self.storage)
                 .save_preferences(&preferences)
@@ -264,6 +392,21 @@ impl Engine {
             Command::Download { message, index } => self.file(message, index, true)?,
         }
         Ok(())
+    }
+
+    fn account(&self, address: &Address) -> Result<Account, String> {
+        lock(&self.storage)
+            .accounts()
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .find(|a| a.address == *address)
+            .ok_or_else(|| "Cette boîte n'est plus connectée.".into())
+    }
+
+    fn wake(&self, account: i64) {
+        if let Some(link) = self.links.get(&account) {
+            let _ = link.wake.send(());
+        }
     }
 
     fn file(&self, message: u64, position: usize, keep: bool) -> Result<(), String> {
@@ -275,14 +418,22 @@ impl Engine {
                 storage.places(message).map_err(text)?,
             )
         };
+        // Un fichier qui vient d'être envoyé se lit dans le message en attente.
+        let file = file.map(|mut file| {
+            if file.content.is_none() {
+                let raw = lock(&self.storage).parcel(message).ok().flatten();
+                file.content = raw.and_then(|raw| maildowze_extract::file(&raw, file.part));
+            }
+            file
+        });
         if let Some(file) = file.filter(|f| f.content.is_some()) {
             sync::deliver(&self.emit, &self.downloads, message, position, &file, keep);
             return Ok(());
         }
         let jobs = places
             .first()
-            .and_then(|place| self.followers.get(&place.account))
-            .map(|(jobs, _)| jobs);
+            .and_then(|place| self.links.get(&place.account))
+            .map(|link| &link.jobs);
         let sent = jobs.is_some_and(|jobs| {
             jobs.send(Job::File {
                 message,

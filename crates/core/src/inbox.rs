@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::address::{Address, title_case};
 use crate::directory::{Certification, Directory};
-use crate::message::{Attachment, AuthStatus, Direction, Message, Origin};
+use crate::message::{Attachment, AuthStatus, Delivery, Direction, Message, Origin};
 
 /// Ce qui identifie une conversation.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -19,12 +19,15 @@ pub enum ConversationKey {
     /// Expéditeur non prouvé : toujours à part, même s'il prétend être un contact.
     /// L'utilisateur peut lui faire confiance, sans ouvrir la conversation du vrai contact.
     Unproven(Address),
+    /// Plusieurs personnes dans le même échange, sans l'utilisateur.
+    Group(BTreeSet<Address>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Kind {
     Person,
     Company,
+    Group,
 }
 
 /// Contact de l'utilisateur. `keys` rattache des identités entières : une personne,
@@ -51,10 +54,16 @@ pub struct Preferences {
     #[serde(with = "pairs")]
     decisions: BTreeMap<ConversationKey, Decision>,
     started: BTreeSet<Address>,
+    /// Groupes créés ici, même sans message.
+    #[serde(default)]
+    groups: BTreeSet<BTreeSet<Address>>,
     next_contact: u32,
     /// Boîte affichée. `None` : toutes ensemble.
     #[serde(default)]
     shown: Option<Address>,
+    /// Nom que voient les destinataires.
+    #[serde(default)]
+    pub name: String,
 }
 
 /// Une clé de conversation n'est pas un texte : la table s'écrit comme une liste de paires.
@@ -107,8 +116,8 @@ pub struct ConversationView {
     pub unread: usize,
     /// Ni accepté, ni déjà contacté : on propose de l'ajouter ou de le bloquer.
     pub is_unknown: bool,
-    /// Adresse à laquelle partira la réponse. `None` : l'expéditeur n'en accepte pas.
-    pub reply_to: Option<Address>,
+    /// Adresses auxquelles partira la réponse. Vide : l'expéditeur n'en accepte pas.
+    pub recipients: Vec<Address>,
 }
 
 /// Une adresse, séparée selon la boîte qui a reçu ses messages et selon que son identité est
@@ -116,6 +125,8 @@ pub struct ConversationView {
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 struct Sender {
     address: Address,
+    /// Participants du groupe, triés. Vide pour un échange à deux.
+    members: Vec<Address>,
     unproven: bool,
     account: Address,
 }
@@ -186,12 +197,22 @@ impl Bucket {
 #[derive(Clone, Debug, Default)]
 pub struct Inbox {
     directory: Directory,
+    /// Boîtes de l'utilisateur : il ne compte pas parmi les participants d'un groupe.
+    mine: BTreeSet<Address>,
     preferences: Preferences,
     senders: BTreeMap<Sender, Bucket>,
     index: HashMap<u64, (Sender, DateTime<Utc>)>,
     next_message: u64,
     /// Conversation ouverte sans message dans la boîte affichée : elle reste visible.
     held: Option<ConversationKey>,
+}
+
+/// Ce que valent les auteurs d'un groupe.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Standing {
+    Known,
+    Unknown,
+    Blocked,
 }
 
 /// Messages d'une conversation, chacun dans la boîte affichée ou non, et ses adresses.
@@ -209,9 +230,29 @@ impl Inbox {
         &self.preferences
     }
 
+    /// Change le nom que voient les destinataires.
+    pub fn rename_me(&mut self, name: &str) {
+        self.preferences.name = name.trim().to_owned();
+    }
+
     pub fn restore(&mut self, preferences: Preferences) {
         self.preferences = preferences;
         self.regroup();
+    }
+
+    /// Indique les boîtes de l'utilisateur, et reclasse les groupes si elles ont changé.
+    pub fn own(&mut self, accounts: impl IntoIterator<Item = Address>) {
+        let mine: BTreeSet<Address> = accounts.into_iter().map(|a| a.canonical()).collect();
+        if mine == self.mine {
+            return;
+        }
+        self.mine = mine;
+        self.index.clear();
+        for bucket in std::mem::take(&mut self.senders).into_values() {
+            for message in bucket.messages {
+                self.place(message);
+            }
+        }
     }
 
     /// Boîte affichée, ou toutes.
@@ -251,9 +292,30 @@ impl Inbox {
             .map_or(base, |c| ConversationKey::Contact(c.id))
     }
 
+    /// Participants d'un échange à plusieurs, triés. Un mail envoyé en nombre par une entreprise
+    /// reste dans la conversation de cette entreprise.
+    fn members(&self, message: &Message) -> Vec<Address> {
+        let is_mailing = message.direction == Direction::Incoming
+            && (message.address.is_role() || self.directory.brand_for(&message.address).is_some());
+        if message.others.is_empty() || message.auth == AuthStatus::Unproven || is_mailing {
+            return Vec::new();
+        }
+        let members: BTreeSet<Address> = std::iter::once(&message.address)
+            .chain(&message.others)
+            .map(Address::canonical)
+            .filter(|a| !self.mine.contains(a))
+            .collect();
+        if members.len() < 2 {
+            return Vec::new();
+        }
+        members.into_iter().collect()
+    }
+
     fn sender_key(&self, sender: &Sender) -> ConversationKey {
         if sender.unproven {
             ConversationKey::Unproven(sender.address.clone())
+        } else if !sender.members.is_empty() {
+            ConversationKey::Group(sender.members.iter().cloned().collect())
         } else {
             self.key_for(&sender.address)
         }
@@ -278,9 +340,14 @@ impl Inbox {
     /// Range un message déjà identifié, ou remplace sa version précédente.
     pub fn insert(&mut self, message: Message) -> ConversationKey {
         self.remove(message.id);
+        self.place(Arc::new(message))
+    }
+
+    fn place(&mut self, message: Arc<Message>) -> ConversationKey {
         self.next_message = self.next_message.max(message.id);
         let sender = Sender {
             address: message.address.canonical(),
+            members: self.members(&message),
             unproven: message.auth == AuthStatus::Unproven,
             account: message.account.clone(),
         };
@@ -290,7 +357,7 @@ impl Inbox {
             self.senders.insert(sender.clone(), Bucket::new(key));
         }
         let bucket = self.senders.get_mut(&sender).expect("créé juste avant");
-        bucket.insert(Arc::new(message));
+        bucket.insert(message);
         bucket.key.clone()
     }
 
@@ -327,6 +394,24 @@ impl Inbox {
         key
     }
 
+    /// Ouvre une conversation avec plusieurs personnes.
+    pub fn start_group(&mut self, addresses: &[Address]) -> ConversationKey {
+        let members: BTreeSet<Address> = addresses
+            .iter()
+            .map(Address::canonical)
+            .filter(|a| !self.mine.contains(a))
+            .collect();
+        match members.first() {
+            Some(only) if members.len() == 1 => return self.start(&only.clone()),
+            _ => {}
+        }
+        let key = ConversationKey::Group(members.clone());
+        self.preferences.groups.insert(members);
+        self.accept(&key);
+        self.hold(key.clone());
+        key
+    }
+
     /// Garde visible une conversation ouverte, même vide dans la boîte affichée.
     pub fn hold(&mut self, key: ConversationKey) {
         self.held = Some(key);
@@ -340,6 +425,12 @@ impl Inbox {
         if matches!(key, ConversationKey::Contact(_))
             || self.senders.values().any(|b| b.key == *key)
         {
+            return;
+        }
+        if let ConversationKey::Group(members) = key {
+            if self.preferences.groups.remove(members) {
+                self.preferences.decisions.remove(key);
+            }
             return;
         }
         let started: BTreeSet<Address> = self
@@ -387,12 +478,13 @@ impl Inbox {
         ids
     }
 
-    /// Envoie depuis cette boîte vers l'adresse de réponse. Renvoie `false` si la conversation n'en accepte pas.
+    /// Range un message envoyé depuis cette boîte. Renvoie `false` si la conversation n'en accepte pas.
     pub fn send(
         &mut self,
         key: &ConversationKey,
         account: Address,
         text: &str,
+        quote: Option<String>,
         attachments: Vec<Attachment>,
         at: DateTime<Utc>,
     ) -> bool {
@@ -400,7 +492,11 @@ impl Inbox {
         if text.is_empty() && attachments.is_empty() {
             return false;
         }
-        let Some(address) = self.conversation(key).and_then(|c| c.reply_to) else {
+        let mut recipients = self
+            .conversation(key)
+            .map_or_else(Vec::new, |c| c.recipients)
+            .into_iter();
+        let Some(address) = recipients.next() else {
             return false;
         };
         // La réponse reste dans la conversation d'où elle part.
@@ -413,15 +509,18 @@ impl Inbox {
             id: 0,
             account,
             address,
+            others: recipients.collect(),
             direction: Direction::Outgoing,
             auth,
             origin: Origin::Live,
             subject: None,
             text: text.to_owned(),
+            quote,
             links: Vec::new(),
             attachments,
             at,
             read: true,
+            delivery: Delivery::Done,
         });
         true
     }
@@ -435,7 +534,10 @@ impl Inbox {
         let view = self
             .conversation(key)
             .ok_or(LinkError::UnknownConversation)?;
-        if matches!(key, ConversationKey::Unproven(_)) {
+        if matches!(
+            key,
+            ConversationKey::Unproven(_) | ConversationKey::Group(_)
+        ) {
             return Err(LinkError::UnknownConversation);
         }
         let canonical = address.canonical();
@@ -567,7 +669,7 @@ impl Inbox {
     pub fn contacts(&self) -> Vec<ConversationView> {
         self.views_of(None)
             .into_iter()
-            .filter(|c| !c.is_unknown && c.reply_to.is_some())
+            .filter(|c| !c.is_unknown && !c.recipients.is_empty())
             .filter(|c| !matches!(c.key, ConversationKey::Unproven(_)))
             .collect()
     }
@@ -578,12 +680,27 @@ impl Inbox {
             let is_shown = account.is_none_or(|a| sender.account == *a);
             let group = groups.entry(bucket.key.clone()).or_default();
             group.0.push((bucket, is_shown));
-            group.1.insert(sender.address.clone());
+            if sender.members.is_empty() {
+                group.1.insert(sender.address.clone());
+            } else {
+                group.1.extend(sender.members.iter().cloned());
+            }
+        }
+        for members in &self.preferences.groups {
+            let key = ConversationKey::Group(members.clone());
+            groups.entry(key).or_default().1.extend(members.clone());
         }
         for address in &self.preferences.started {
             let group = groups.entry(self.key_for(address)).or_default();
             group.1.insert(address.clone());
         }
+        // Un groupe ne vaut que par ceux qui y écrivent : connus, inconnus ou tous bloqués.
+        let standing: HashMap<ConversationKey, Standing> = groups
+            .keys()
+            .filter(|key| matches!(key, ConversationKey::Group(_)))
+            .map(|key| (key.clone(), self.standing(key)))
+            .collect();
+        groups.retain(|key, _| standing.get(key) != Some(&Standing::Blocked));
         let mut views: Vec<_> = groups
             .into_iter()
             .filter(|(key, _)| self.preferences.decisions.get(key) != Some(&Decision::Blocked))
@@ -592,7 +709,12 @@ impl Inbox {
                     || buckets.iter().any(|(_, is_shown)| *is_shown)
                     || self.held.as_ref() == Some(key)
             })
-            .map(|(key, (buckets, addresses))| self.view(key, &buckets, addresses))
+            .map(|(key, (buckets, addresses))| {
+                let is_vouched = standing.get(&key) == Some(&Standing::Known);
+                let mut view = self.view(key, &buckets, addresses);
+                view.is_unknown &= !is_vouched;
+                view
+            })
             .collect();
 
         let mut titles: HashMap<String, usize> = HashMap::new();
@@ -610,6 +732,60 @@ impl Inbox {
             (last.is_some(), std::cmp::Reverse(last))
         });
         views
+    }
+
+    fn standing(&self, group: &ConversationKey) -> Standing {
+        let mut all_blocked = true;
+        let mut writers = 0;
+        for (sender, bucket) in self.senders.iter().filter(|(_, b)| b.key == *group) {
+            if bucket.sent == bucket.messages.len() {
+                all_blocked = false;
+                continue;
+            }
+            writers += 1;
+            let key = self.key_for(&sender.address);
+            let decision = self.preferences.decisions.get(&key);
+            all_blocked &= decision == Some(&Decision::Blocked);
+            let is_familiar = || {
+                self.senders
+                    .values()
+                    .any(|b| b.key == key && (b.sent > 0 || b.archived > 0))
+            };
+            if decision == Some(&Decision::Accepted) || decision.is_none() && is_familiar() {
+                return Standing::Known;
+            }
+        }
+        if all_blocked && writers > 0 {
+            Standing::Blocked
+        } else {
+            Standing::Unknown
+        }
+    }
+
+    /// Nom sous lequel l'utilisateur connaît cette adresse.
+    pub fn name_of(&self, address: &Address) -> String {
+        match self.key_for(address) {
+            ConversationKey::Contact(id) => self.contact(id).map(|c| c.name.clone()),
+            ConversationKey::Brand(id) => self.directory.brand(&id).map(|b| b.name.clone()),
+            _ => None,
+        }
+        .unwrap_or_else(|| address.short_name())
+    }
+
+    fn group_title(&self, members: &BTreeSet<Address>) -> String {
+        const NAMED: usize = 3;
+        let mut names: Vec<String> = members.iter().map(|a| self.name_of(a)).collect();
+        if names.len() > NAMED + 1 {
+            let more = names.len() - NAMED;
+            names.truncate(NAMED);
+            names.push(format!("{more} autres"));
+        }
+        let last = names.pop().unwrap_or_default();
+        if names.is_empty() {
+            last
+        } else {
+            format!("{} et {last}", names.join(", "))
+        }
     }
 
     fn view(
@@ -643,6 +819,7 @@ impl Inbox {
             ConversationKey::Person(address) | ConversationKey::Unproven(address) => {
                 (address.short_name(), Kind::Person)
             }
+            ConversationKey::Group(members) => (self.group_title(members), Kind::Group),
         };
 
         // Le badge suit la marque certifiée, y compris rangée dans un contact. Il demande au
@@ -664,13 +841,29 @@ impl Inbox {
         let unproven = matches!(key, ConversationKey::Unproven(_));
         let trusted = self.preferences.decisions.get(&key) == Some(&Decision::Accepted);
         let familiar = buckets.iter().any(|(b, _)| b.sent > 0 || b.archived > 0);
-        let reply_to = if unproven && !trusted {
-            None
+        let recipients: Vec<Address> = if unproven && !trusted {
+            Vec::new()
+        } else if kind == Kind::Group {
+            // Les adresses du dernier message, telles qu'elles sont écrites.
+            last.as_ref()
+                .map(|m| {
+                    std::iter::once(&m.address)
+                        .chain(&m.others)
+                        .filter(|a| !self.mine.contains(&a.canonical()))
+                        .cloned()
+                        .collect()
+                })
+                .unwrap_or_else(|| addresses.iter().cloned().collect::<Vec<_>>())
+                .into_iter()
+                .filter(|a| !a.is_no_reply())
+                .collect()
         } else {
             last.as_ref()
                 .map(|m| m.address.clone())
                 .or_else(|| addresses.first().cloned())
                 .filter(|a| !a.is_no_reply())
+                .into_iter()
+                .collect()
         };
 
         ConversationView {
@@ -682,7 +875,7 @@ impl Inbox {
             last,
             unread: shown().map(|b| b.unread).sum(),
             is_unknown: !(trusted || (familiar && !unproven)),
-            reply_to,
+            recipients,
             key,
         }
     }
@@ -702,15 +895,18 @@ mod tests {
             id: 0,
             account: a("moi@dowze.ch"),
             address: a(from),
+            others: vec![],
             direction: Direction::Incoming,
             auth: AuthStatus::Verified,
             origin: Origin::Live,
             subject: None,
             text: format!("de {from}"),
+            quote: None,
             links: vec![],
             attachments: vec![],
             at: DateTime::from_timestamp(minute * 60, 0).unwrap(),
             read: false,
+            delivery: Delivery::Done,
         }
     }
 
@@ -862,7 +1058,7 @@ mod tests {
         assert_ne!(fake, key);
         assert_eq!(i.messages(&key).len(), 1);
         let view = i.conversation(&fake).unwrap();
-        assert!(view.is_unknown && view.reply_to.is_none() && view.certification.is_none());
+        assert!(view.is_unknown && view.recipients.is_empty() && view.certification.is_none());
         assert_eq!(i.impersonated(&fake).as_deref(), Some("Louis"));
         assert!(i.link_address(&fake, &a("x@y.ch")).is_err());
     }
@@ -878,10 +1074,10 @@ mod tests {
             ..mail("louis@gmail.com", minute)
         };
         let key = i.add(unproven(2));
-        assert!(!i.send(&key, a("moi@dowze.ch"), "Salut", vec![], now));
+        assert!(!i.send(&key, a("moi@dowze.ch"), "Salut", None, vec![], now));
 
         i.accept(&key);
-        assert!(i.send(&key, a("moi@dowze.ch"), "Salut", vec![], now));
+        assert!(i.send(&key, a("moi@dowze.ch"), "Salut", None, vec![], now));
         assert_eq!(i.add(unproven(3)), key);
         assert_eq!(i.messages(&key).len(), 3);
         assert_eq!(i.messages(&real).len(), 1);
@@ -889,7 +1085,7 @@ mod tests {
 
         i.distrust(&key);
         assert_eq!((i.conversations().len(), i.requests().len()), (1, 1));
-        assert!(!i.send(&key, a("moi@dowze.ch"), "Encore", vec![], now));
+        assert!(!i.send(&key, a("moi@dowze.ch"), "Encore", None, vec![], now));
     }
 
     #[test]
@@ -906,7 +1102,7 @@ mod tests {
             (view.title.as_str(), i.messages(&merged).len()),
             ("Louis", 2)
         );
-        assert_eq!(view.reply_to, Some(a("l.martin@atelier-nord.ch")));
+        assert_eq!(view.recipients, [a("l.martin@atelier-nord.ch")]);
         assert!(i.conversation(&work).is_none());
 
         i.unlink_address(&merged, &a("l.martin@atelier-nord.ch"));
@@ -957,6 +1153,7 @@ mod tests {
             &key,
             a("moi@dowze.ch"),
             "Bonjour",
+            None,
             vec![],
             DateTime::from_timestamp(999, 0).unwrap()
         ));
@@ -982,15 +1179,15 @@ mod tests {
         let mut i = inbox();
         let now = DateTime::from_timestamp(999_999, 0).unwrap();
         let louis = i.add(mail("louis@gmail.com", 1));
-        assert!(!i.send(&louis, a("moi@dowze.ch"), "   ", vec![], now));
-        assert!(i.send(&louis, a("moi@dowze.ch"), " Salut ", vec![], now));
+        assert!(!i.send(&louis, a("moi@dowze.ch"), "   ", None, vec![], now));
+        assert!(i.send(&louis, a("moi@dowze.ch"), " Salut ", None, vec![], now));
         let last = i.messages(&louis).pop().unwrap();
         assert_eq!(
             (last.text.as_str(), last.address.clone()),
             ("Salut", a("louis@gmail.com"))
         );
         let shop = i.add(mail("no-reply@boutique.ch", 2));
-        assert!(!i.send(&shop, a("moi@dowze.ch"), "Bonjour", vec![], now));
+        assert!(!i.send(&shop, a("moi@dowze.ch"), "Bonjour", None, vec![], now));
     }
 
     #[test]
@@ -1067,6 +1264,69 @@ mod tests {
         assert_eq!(again.add(mail("louis@atelier.ch", 2)), merged);
         assert_eq!(again.views().len(), 1);
         assert_eq!(again.messages(&merged).len(), 2);
+    }
+
+    #[test]
+    fn un_echange_a_plusieurs_forme_un_groupe() {
+        let mut i = inbox();
+        i.own([a("moi@dowze.ch"), a("moi@travail.ch")]);
+        let to_all = |from: &str, others: &[&str], minute| Message {
+            others: others.iter().map(|o| a(o)).collect(),
+            ..mail(from, minute)
+        };
+        let key = i.add(to_all("marie@proton.me", &["paul@exemple.ch"], 1));
+        // Mon autre boîte n'est pas un participant de plus.
+        assert_eq!(
+            key,
+            i.add(to_all(
+                "paul@exemple.ch",
+                &["moi@travail.ch", "marie@proton.me"],
+                2
+            ))
+        );
+        let alone = i.add(to_all("marie@proton.me", &["moi@travail.ch"], 3));
+        assert_eq!(alone, ConversationKey::Person(a("marie@proton.me")));
+
+        let view = i.conversation(&key).unwrap();
+        assert_eq!(
+            (view.title.as_str(), view.kind),
+            ("Marie et Paul", Kind::Group)
+        );
+        assert_eq!(view.recipients.len(), 2);
+        assert!(view.is_unknown);
+        i.accept(&alone);
+        assert!(!i.conversation(&key).unwrap().is_unknown);
+
+        let now = DateTime::from_timestamp(999_999, 0).unwrap();
+        assert!(i.send(&key, a("moi@dowze.ch"), "Salut", None, vec![], now));
+        assert_eq!(i.messages(&key).len(), 3);
+        assert_eq!(
+            i.start_group(&[a("paul@exemple.ch"), a("marie@proton.me")]),
+            key
+        );
+
+        // Une entreprise qui écrit à beaucoup de monde garde sa propre conversation.
+        let news = i.add(to_all("info@boutique.ch", &["x@exemple.ch"], 5));
+        assert!(matches!(news, ConversationKey::Organisation(_)));
+        // Un faux membre n'entre pas dans le groupe.
+        let fake = i.add(Message {
+            auth: AuthStatus::Unproven,
+            ..to_all("marie@proton.me", &["paul@exemple.ch"], 6)
+        });
+        assert!(matches!(fake, ConversationKey::Unproven(_)));
+    }
+
+    #[test]
+    fn un_groupe_tenu_par_des_bloques_disparait() {
+        let mut i = inbox();
+        let alone = i.add(mail("pub@exemple.ru", 1));
+        let group = i.add(Message {
+            others: vec![a("x@exemple.ru")],
+            ..mail("pub@exemple.ru", 2)
+        });
+        assert!(i.conversation(&group).is_some());
+        i.block(&alone);
+        assert!(i.conversation(&group).is_none());
     }
 
     #[test]

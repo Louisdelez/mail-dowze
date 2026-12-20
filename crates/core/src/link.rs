@@ -1,17 +1,24 @@
 //! Échanges entre l'interface et ce qui gère les boîtes mail. L'app native les relie dans le
 //! même programme ; la PWA passera par le PC avec les mêmes messages.
 
+use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
+
 use crate::address::Address;
 use crate::inbox::Preferences;
-use crate::message::Message;
+use crate::message::{Attachment, Delivery, MediaKind, Message};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Security {
     /// Chiffré dès la connexion, en général sur le port 993.
     Tls,
     /// Chiffré avant tout échange, en général sur le port 143.
     StartTls,
 }
+
+/// Temps laissé pour reprendre un message avant son départ.
+pub const UNDO_SECONDS: i64 = 5;
 
 impl Security {
     pub fn usual_port(self) -> u16 {
@@ -20,9 +27,17 @@ impl Security {
             Self::StartTls => 143,
         }
     }
+
+    /// Port habituel d'un serveur d'envoi.
+    pub fn usual_sender_port(self) -> u16 {
+        match self {
+            Self::Tls => 465,
+            Self::StartTls => 587,
+        }
+    }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Server {
     pub host: String,
     pub port: u16,
@@ -40,6 +55,16 @@ impl Server {
             username: None,
         }
     }
+
+    /// Serveur d'envoi sur son port habituel.
+    pub fn sender(host: &str, security: Security) -> Self {
+        Self {
+            host: host.to_owned(),
+            port: security.usual_sender_port(),
+            security,
+            username: None,
+        }
+    }
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -52,6 +77,47 @@ impl std::fmt::Debug for Password {
     }
 }
 
+/// Fichier joint à un message en préparation.
+#[derive(Clone, PartialEq, Eq)]
+pub struct OutgoingFile {
+    pub name: String,
+    pub mime: String,
+    pub content: Arc<Vec<u8>>,
+}
+
+impl OutgoingFile {
+    pub fn describe(&self) -> Attachment {
+        Attachment {
+            name: self.name.clone(),
+            kind: MediaKind::from_mime(&self.mime),
+            size: self.content.len() as u64,
+            preview: None,
+        }
+    }
+}
+
+impl std::fmt::Debug for OutgoingFile {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} ({} octets)", self.name, self.content.len())
+    }
+}
+
+/// Message que l'utilisateur envoie.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Outgoing {
+    pub account: Address,
+    /// Un destinataire, ou tous ceux d'un groupe.
+    pub to: Vec<Address>,
+    /// La conversation d'où part la réponse est celle d'une identité non prouvée.
+    pub unproven: bool,
+    /// Message auquel celui-ci fait suite, pour que les autres logiciels les relient.
+    pub follows: Option<u64>,
+    /// Passage cité, quand l'utilisateur répond à un message précis.
+    pub quote: Option<String>,
+    pub text: String,
+    pub files: Vec<OutgoingFile>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
     Connect {
@@ -60,8 +126,17 @@ pub enum Command {
         /// Sans serveur indiqué, c'est celui déjà connu pour cette boîte, ou il est cherché
         /// d'après l'adresse.
         server: Option<Server>,
+        /// Serveur d'envoi, quand l'utilisateur le règle lui-même.
+        sender: Option<Server>,
     },
     Disconnect(Address),
+    /// Change le serveur d'envoi d'une boîte déjà connectée.
+    SetSender(Address, Server),
+    Send(Outgoing),
+    /// Essaie à nouveau un envoi qui a échoué.
+    Retry(u64),
+    /// Reprend un message qui n'est pas encore parti.
+    Cancel(u64),
     MarkRead(Vec<u64>),
     Save(Preferences),
     /// Récupère une pièce jointe pour l'afficher dans la conversation.
@@ -105,7 +180,14 @@ pub enum Event {
     Status(Address, Status),
     Messages(Vec<Message>),
     Removed(Vec<u64>),
+    /// Réponse à [`Command::Cancel`] : le message retourne dans la zone d'écriture.
+    Returned {
+        id: u64,
+        text: String,
+        files: Vec<OutgoingFile>,
+    },
     Read(Vec<(u64, bool)>),
+    Delivery(u64, Delivery),
     Preview {
         message: u64,
         index: usize,

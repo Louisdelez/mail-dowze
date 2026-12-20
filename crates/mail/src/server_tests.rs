@@ -6,8 +6,8 @@ use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
 use maildowze_core::{
-    Address, Command, ConnectError, Direction, Event, MediaKind, Message, Origin, Password,
-    Security, Server, Status,
+    Address, Command, ConnectError, Delivery, Direction, Event, MediaKind, Message, Origin,
+    Outgoing, OutgoingFile, Password, Security, Server, Status,
 };
 use tokio::sync::mpsc::UnboundedSender;
 
@@ -28,6 +28,13 @@ fn server() -> Server {
     Server {
         port: setting("MAIL_DOWZE_TEST_PORT").parse().unwrap(),
         ..Server::secure("localhost")
+    }
+}
+
+fn sender() -> Server {
+    Server {
+        port: setting("MAIL_DOWZE_TEST_SENDER_PORT").parse().unwrap(),
+        ..server()
     }
 }
 
@@ -108,6 +115,7 @@ impl App {
             address: address.clone(),
             password,
             server: Some(server()),
+            sender: Some(sender()),
         });
     }
 
@@ -139,6 +147,12 @@ impl App {
                     for (id, read) in changes {
                         self.messages.get_mut(id).unwrap().read = *read;
                     }
+                }
+                Event::Delivery(id, state) => {
+                    self.messages.get_mut(id).unwrap().delivery = state.clone();
+                }
+                Event::Returned { id, .. } => {
+                    self.messages.remove(id);
                 }
                 Event::Broken(reason) | Event::Failed(reason) => panic!("{reason}"),
                 _ => {}
@@ -415,12 +429,20 @@ async fn un_serveur_regle_a_la_main_fonctionne() {
         username: Some(login.to_string()),
     };
     let address = Address::parse("prenom.nom@entreprise.test").unwrap();
+    let start_tls_sender = Server {
+        port: setting("MAIL_DOWZE_TEST_SENDER_STARTTLS_PORT")
+            .parse()
+            .unwrap(),
+        username: None,
+        ..start_tls("localhost")
+    };
     let data = std::env::temp_dir().join(format!("maildowze-{login}"));
     let mut app = App::open(data, Vault::Memory(Default::default()));
     app.send(Command::Connect {
         address: address.clone(),
         password: password(),
         server: Some(start_tls("localhost")),
+        sender: Some(start_tls_sender.clone()),
     });
     app.until("connexion", |_, e| matches!(e, Event::Connected(_)));
     app.until_up_to_date();
@@ -428,11 +450,19 @@ async fn un_serveur_regle_a_la_main_fonctionne() {
 
     // Nouveau mot de passe sans redonner le serveur : il est retrouvé.
     app.send(Command::Connect {
-        address,
+        address: address.clone(),
         password: password(),
         server: None,
+        sender: None,
     });
     app.until("reconnexion", |_, e| matches!(e, Event::Connected(_)));
+    app.until_up_to_date();
+
+    // L'envoi utilise le même nom de connexion, et garde son réglage.
+    app.send(Command::Send(outgoing(&address, &[&login], "Bonjour")));
+    app.until("parti", |_, e| {
+        matches!(e, Event::Delivery(_, Delivery::Done))
+    });
     app.close(false);
 
     // Une app du même ordinateur, comme Proton Bridge, peut fabriquer son certificat. Pas un
@@ -461,4 +491,179 @@ async fn une_mauvaise_connexion_est_expliquee() {
     // Un serveur au certificat inconnu ne reçoit jamais le mot de passe.
     let untrusted = Connector::new(Vec::new()).open(&server()).await;
     assert!(untrusted.is_err());
+}
+
+fn outgoing(from: &Address, to: &[&Address], text: &str) -> Outgoing {
+    Outgoing {
+        account: from.clone(),
+        to: to.iter().map(|a| (*a).clone()).collect(),
+        unproven: false,
+        follows: None,
+        quote: None,
+        text: text.into(),
+        files: vec![],
+    }
+}
+
+#[tokio::test]
+#[ignore = "demande un serveur local"]
+async fn un_message_part_arrive_et_se_range_une_seule_fois() {
+    let (me, marie, paul) = (
+        new_address("moi"),
+        new_address("marie"),
+        new_address("paul"),
+    );
+    let mut my_box = remote(&me).await;
+    let mut marie_box = remote(&marie).await;
+    let mut paul_box = remote(&paul).await;
+    let question = format!(
+        "From: {marie}\r\nTo: {me}, {paul}\r\nSubject: Samedi\r\nMessage-ID: <q@exemple.test>\r\n\r\nTu viens ?"
+    );
+    my_box.append("INBOX", None, None, question).await.unwrap();
+
+    let mut app = App::new(&me);
+    app.until_up_to_date();
+    let question = app.messages.values().next().unwrap().clone();
+    assert_eq!(question.others, [paul.clone()]);
+
+    let photo = vec![7_u8; 300_000];
+    app.send(Command::Send(Outgoing {
+        follows: Some(question.id),
+        quote: Some("Tu viens ?".into()),
+        files: vec![OutgoingFile {
+            name: "été.pdf".into(),
+            mime: "application/pdf".into(),
+            content: std::sync::Arc::new(photo.clone()),
+        }],
+        ..outgoing(&me, &[&marie, &paul], "Oui, à 9 h 🎉")
+    }));
+    app.until("en attente", |a, _| a.messages.len() == 2);
+    let mine = app
+        .messages
+        .values()
+        .find(|m| m.direction == Direction::Outgoing)
+        .unwrap()
+        .clone();
+    assert_eq!(mine.delivery, Delivery::Waiting);
+    assert_eq!(mine.quote.as_deref(), Some("Tu viens ?"));
+
+    // Le fichier s'ouvre avant même d'être parti.
+    app.send(Command::Download {
+        message: mine.id,
+        index: 0,
+    });
+    app.until("fichier", |_, e| matches!(e, Event::Downloaded { .. }));
+    let saved = std::fs::read(app.data.join("telechargements/été.pdf")).unwrap();
+    assert_eq!(saved, photo);
+
+    app.until("parti", |a, _| {
+        a.messages[&mine.id].delivery == Delivery::Done
+    });
+    let mut filed = 0;
+    for _ in 0..3 {
+        app.until_up_to_date();
+        my_box.noop().await.unwrap();
+        filed = my_box.examine("Sent").await.unwrap().exists;
+        if filed > 0 {
+            break;
+        }
+    }
+    assert_eq!(filed, 1);
+
+    for box_ in [&mut marie_box, &mut paul_box] {
+        use futures::TryStreamExt;
+        assert_eq!(box_.examine("INBOX").await.unwrap().exists, 1);
+        let mails: Vec<_> = box_
+            .fetch("1", "BODY.PEEK[]")
+            .await
+            .unwrap()
+            .try_collect()
+            .await
+            .unwrap();
+        let raw = mails[0].body().unwrap();
+        let read = maildowze_extract::read(raw).unwrap();
+        assert_eq!(read.title.as_deref(), Some("Re: Samedi"));
+        assert_eq!(read.to, [marie.clone(), paul.clone()]);
+        assert_eq!(
+            maildowze_extract::file(raw, read.files[0].part).unwrap(),
+            photo
+        );
+        let text = String::from_utf8_lossy(raw).into_owned();
+        assert!(text.contains("In-Reply-To: <q@exemple.test>"));
+    }
+
+    // Fermée puis rouverte, l'app retrouve un seul exemplaire.
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(app.messages.len(), 2);
+    app.close(false);
+    let mut app = App::new(&me);
+    app.until_up_to_date();
+    assert_eq!(app.messages.len(), 2);
+    app.close(false);
+}
+
+#[tokio::test]
+#[ignore = "demande un serveur local"]
+async fn un_envoi_impossible_le_dit_et_se_reprend() {
+    let me = new_address("pannes");
+    let _box = remote(&me).await;
+    let mut app = App::new(&me);
+    app.until_up_to_date();
+    let failure = |app: &mut App, message: Outgoing| -> (u64, String) {
+        app.send(Command::Send(message));
+        let event = app.until("échec", |_, e| {
+            matches!(e, Event::Delivery(_, Delivery::Failed(_)))
+        });
+        let Event::Delivery(id, Delivery::Failed(reason)) = event else {
+            unreachable!()
+        };
+        (id, reason)
+    };
+
+    let unknown = new_address("refuse-x");
+    let (id, reason) = failure(&mut app, outgoing(&me, &[&unknown], "Bonjour"));
+    assert!(reason.contains(&unknown.to_string()), "{reason}");
+    app.send(Command::Retry(id));
+    app.until("nouvel échec", |_, e| {
+        matches!(e, Event::Delivery(_, Delivery::Failed(_)))
+    });
+
+    let file = OutgoingFile {
+        name: "film.mp4".into(),
+        mime: "video/mp4".into(),
+        content: std::sync::Arc::new(vec![1; 3_500_000]),
+    };
+    let heavy = Outgoing {
+        files: vec![file.clone()],
+        ..outgoing(&me, &[&me], "Regarde")
+    };
+    let (id, reason) = failure(&mut app, heavy);
+    assert!(reason.starts_with("Trop lourd"), "{reason}");
+    app.send(Command::Cancel(id));
+    let back = app.until("repris", |_, e| matches!(e, Event::Returned { .. }));
+    assert!(
+        matches!(back, Event::Returned { text, files, .. } if text == "Regarde" && files == [file])
+    );
+
+    // La connexion coupe après la remise : l'app ne renvoie pas d'elle-même.
+    let cut = new_address("coupe-x");
+    let mut cut_box = remote(&cut).await;
+    let (_, reason) = failure(&mut app, outgoing(&me, &[&cut], "Une seule fois"));
+    assert_eq!(reason, maildowze_storage::UNSURE);
+    assert_eq!(cut_box.examine("INBOX").await.unwrap().exists, 1);
+
+    // Refus passager : le message attend, et peut encore être repris.
+    app.send(Command::Send(outgoing(
+        &me,
+        &[&new_address("occupe-x")],
+        "Plus tard",
+    )));
+    let event = app.until("en attente", |_, e| matches!(e, Event::Messages(_)));
+    let Event::Messages(messages) = event else {
+        unreachable!()
+    };
+    tokio::time::sleep(Duration::from_secs(7)).await;
+    app.send(Command::Cancel(messages[0].id));
+    app.until("repris", |_, e| matches!(e, Event::Returned { .. }));
+    app.close(false);
 }

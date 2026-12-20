@@ -2,7 +2,9 @@
 
 use async_imap::imap_proto::BodyStructure;
 use chrono::{DateTime, Duration, Utc};
-use maildowze_core::{Address, AuthStatus, Direction, MediaKind, Message, Origin};
+use maildowze_core::{
+    Address, AuthStatus, Delivery, Direction, MediaKind, Message, Origin, Outgoing,
+};
 use maildowze_extract::{File, Mail, PartInfo};
 use maildowze_storage::{Account, Arrival, StoredFile};
 use maildowze_trust::Verdict;
@@ -11,6 +13,9 @@ use crate::folders::Role;
 
 /// Une image plus lourde est demandée au serveur quand on la regarde.
 const KEPT_IMAGE: usize = 1_500_000;
+
+/// Au-delà, les participants ne sont plus tous retenus.
+const PARTICIPANTS: usize = 100;
 
 /// Au-delà, les clés de signature ont souvent disparu : on ne peut plus rien conclure.
 const CHECKABLE: Duration = Duration::days(60);
@@ -62,16 +67,26 @@ pub fn finish(letter: Letter, verdict: Verdict, role: Role, account: &Account) -
         outgoing,
     } = letter;
     let me = account.address.canonical();
+    let mut others: Vec<Address> = Vec::new();
+    for other in &mail.to {
+        let is_known = |a: &Address| a.canonical() == other.canonical();
+        let is_author = !outgoing && mail.from.as_ref().is_some_and(is_known);
+        if other.canonical() != me && !is_author && !others.iter().any(is_known) {
+            others.push(other.clone());
+        }
+    }
     let address = if outgoing {
-        mail.to
-            .iter()
-            .find(|a| a.canonical() != me)
-            .or_else(|| mail.to.first())
-            .cloned()
+        if others.is_empty() {
+            mail.to.first().cloned()
+        } else {
+            Some(others.remove(0))
+        }
     } else {
         mail.from.clone()
     }
     .unwrap_or_else(nobody);
+    // Une liste de diffusion n'est pas un groupe de discussion.
+    others.truncate(PARTICIPANTS);
 
     let origin = if role == Role::Junk {
         Origin::Spam
@@ -123,10 +138,13 @@ pub fn finish(letter: Letter, verdict: Verdict, role: Role, account: &Account) -
             mail.subject.as_deref(),
             received.raw.len(),
         ),
+        mail_id: mail.message_id,
+        title: mail.title,
         message: Message {
             id: 0,
             account: account.address.clone(),
             address,
+            others,
             direction: if outgoing {
                 Direction::Outgoing
             } else {
@@ -136,14 +154,42 @@ pub fn finish(letter: Letter, verdict: Verdict, role: Role, account: &Account) -
             origin,
             subject: mail.subject,
             text: mail.text,
+            quote: mail.quote,
             links: mail.links,
             attachments: files.iter().map(|f| f.attachment.clone()).collect(),
             at,
             // Ce qu'on a écrit soi-même n'est jamais « non lu ».
             read: received.read || outgoing,
+            delivery: Delivery::Done,
         },
         files,
     }
+}
+
+/// Range un message que l'utilisateur vient d'écrire, sous la même empreinte que sa future copie
+/// sur le serveur.
+pub fn written(message: &Outgoing, raw: &[u8], account: &Account) -> Arrival {
+    let received = Received {
+        uid: 0,
+        raw: raw.to_vec(),
+        complete: true,
+        read: true,
+        received: Utc::now(),
+        is_labelled_sent: true,
+        files: None,
+    };
+    let letter = open(received, Role::Sent, &account.address);
+    let mut arrival = finish(letter, Verdict::Proven, Role::Sent, account);
+    let written = &mut arrival.message;
+    written.subject = None;
+    written.text = message.text.trim().to_owned();
+    written.quote = message.quote.clone();
+    written.links.clear();
+    written.origin = Origin::Live;
+    if message.unproven {
+        written.auth = AuthStatus::Unproven;
+    }
+    arrival
 }
 
 /// Reconnaît le même mail rangé à plusieurs endroits. L'identifiant seul ne suffit pas :
@@ -233,6 +279,7 @@ mod tests {
             id: 1,
             address: Address::parse("moi@dowze.ch").unwrap(),
             server: maildowze_core::Server::secure("imap.dowze.ch"),
+            sender: None,
             connected_at: Utc::now().timestamp(),
         }
     }
@@ -272,6 +319,30 @@ mod tests {
             (Direction::Outgoing, "marie@exemple.ch")
         );
         assert!(m.read);
+    }
+
+    #[test]
+    fn les_participants_sont_retenus_une_fois_sans_moi() {
+        let headers = "From: marie@exemple.ch\r\nTo: moi@dowze.ch, paul@exemple.ch\r\nCc: PAUL@exemple.ch, marie@exemple.ch, lea@exemple.ch\r\n";
+        let names = |m: Message| -> Vec<String> {
+            std::iter::once(&m.address)
+                .chain(&m.others)
+                .map(ToString::to_string)
+                .collect()
+        };
+        let received = arrival(headers, Role::Inbox, 0, Verdict::Proven);
+        assert_eq!(
+            names(received),
+            ["marie@exemple.ch", "paul@exemple.ch", "lea@exemple.ch"]
+        );
+        let sent = "From: moi@dowze.ch\r\nTo: paul@exemple.ch, lea@exemple.ch\r\n";
+        let sent = arrival(sent, Role::Sent, 0, Verdict::Proven);
+        assert_eq!(names(sent), ["paul@exemple.ch", "lea@exemple.ch"]);
+        let to_me = "From: moi@dowze.ch\r\nTo: moi@dowze.ch\r\n";
+        assert_eq!(
+            names(arrival(to_me, Role::Sent, 0, Verdict::Proven)),
+            ["moi@dowze.ch"]
+        );
     }
 
     #[test]

@@ -66,6 +66,18 @@ pub struct Link {
     pub url: Option<String>,
 }
 
+/// Où en est un message écrit ici.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Delivery {
+    /// Parti, ou reçu.
+    #[default]
+    Done,
+    /// Part dès que possible, y compris au retour du réseau.
+    Waiting,
+    /// Ne partira pas sans l'utilisateur, pour cette raison.
+    Failed(String),
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Message {
     pub id: u64,
@@ -73,13 +85,18 @@ pub struct Message {
     pub account: Address,
     /// Adresse du correspondant, dans les deux sens.
     pub address: Address,
+    /// Autres participants, sans la boîte de l'utilisateur. Vide hors d'un groupe.
+    pub others: Vec<Address>,
     pub direction: Direction,
     pub auth: AuthStatus,
     pub origin: Origin,
     pub subject: Option<String>,
     pub text: String,
+    /// Passage auquel ce message répond, quand l'utilisateur l'a choisi.
+    pub quote: Option<String>,
     pub links: Vec<Link>,
     pub attachments: Vec<Attachment>,
     pub at: DateTime<Utc>,
     pub read: bool,
+    pub delivery: Delivery,
 }

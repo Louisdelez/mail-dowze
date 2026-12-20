@@ -12,6 +12,9 @@ pub mod sample;
 pub use address::{Address, AddressError};
 pub use directory::{Brand, BrandDomain, Certification, Directory};
 pub use inbox::{Contact, ConversationKey, ConversationView, Inbox, Kind, LinkError, Preferences};
-pub use link::{Command, ConnectError, Event, Password, Security, Server, Status};
-pub use message::{Attachment, AuthStatus, Direction, Link, MediaKind, Message, Origin};
+pub use link::{
+    Command, ConnectError, Event, Outgoing, OutgoingFile, Password, Security, Server, Status,
+    UNDO_SECONDS,
+};
+pub use message::{Attachment, AuthStatus, Delivery, Direction, Link, MediaKind, Message, Origin};
 pub use provider::{Access, Provider};

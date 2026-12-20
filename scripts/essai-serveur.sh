@@ -7,6 +7,8 @@ cd "${0:A:h}/.."
 name=mail-dowze-essai
 port=31993
 starttls=31143
+envoi=31465
+envoi_starttls=31587
 work="$PWD/target/essai-serveur"
 mkdir -p "$work/ssl"
 
@@ -28,13 +30,21 @@ export MAIL_DOWZE_TEST_PORT=$port
 export MAIL_DOWZE_TEST_STARTTLS_PORT=$starttls
 export MAIL_DOWZE_TEST_PASSWORD="$(<"$work/password")"
 
+export MAIL_DOWZE_TEST_SENDER_PORT=$envoi
+export MAIL_DOWZE_TEST_SENDER_STARTTLS_PORT=$envoi_starttls
+
+[[ -f "$work/envoi.pid" ]] && kill "$(<"$work/envoi.pid")" 2>/dev/null || true
 docker rm -f $name >/dev/null 2>&1 || true
 USER_PASSWORD="{PLAIN}$MAIL_DOWZE_TEST_PASSWORD" docker create --rm --name $name \
     -p 127.0.0.1:$port:31993 -p 127.0.0.1:$starttls:31143 -e USER_PASSWORD dovecot/dovecot:latest >/dev/null
 # Copiés plutôt que partagés : Docker n'a pas toujours accès au disque du projet.
 docker cp -q "$work/ssl" $name:/etc/dovecot/
 docker start $name >/dev/null
-[[ "${1:-}" == --garder ]] || trap 'docker rm -f $name >/dev/null' EXIT
+nohup python3 -I scripts/faux-envoi.py "$work" $envoi $envoi_starttls $port \
+    > "$work/envoi.log" 2>&1 &
+echo $! > "$work/envoi.pid"
+[[ "${1:-}" == --garder ]] ||
+    trap 'docker rm -f $name >/dev/null; kill "$(<"$work/envoi.pid")"' EXIT
 
 for _ in {1..60}; do
     if echo | openssl s_client -connect localhost:$port 2>/dev/null | grep -q "BEGIN CERT"; then

@@ -14,6 +14,7 @@ use maildowze_trust::{Checker, Verdict};
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::compose::{self, Letter, Received};
+use crate::discover;
 use crate::folders::{self, Folder, Role};
 use crate::session::{Connector, Failure, Mailbox, within};
 use crate::{download, preview};
@@ -42,6 +43,8 @@ pub fn lock(storage: &Shared) -> MutexGuard<'_, Storage> {
 pub enum Job {
     /// Des lectures attendent d'être annoncées au serveur.
     Reads,
+    /// Des messages viennent de partir : leur copie va dans les messages envoyés.
+    Sent,
     File {
         message: u64,
         position: usize,
@@ -64,6 +67,8 @@ pub struct Follower {
     pub jobs: UnboundedReceiver<Job>,
     /// Mails que le serveur ou le contrôle n'ont pas su traiter, avec le nombre d'essais.
     pub attempts: HashMap<(String, u32), u8>,
+    /// Dossiers de la boîte au dernier passage.
+    pub folders: Vec<Folder>,
 }
 
 /// Ce qui reste à lire dans un dossier.
@@ -213,18 +218,48 @@ impl Follower {
         while let Ok(job) = self.jobs.try_recv() {
             self.handle(session, job).await?;
         }
+        self.file_sent(session).await?;
         self.announce_reads(session).await
     }
 
     async fn handle(&mut self, session: &mut Mailbox, job: Job) -> Result<(), Failure> {
         match job {
             Job::Reads => self.announce_reads(session).await,
+            Job::Sent => self.file_sent(session).await,
             Job::File {
                 message,
                 position,
                 keep,
             } => self.fetch_file(session, message, position, keep).await,
         }
+    }
+
+    /// Range une copie de ce qui est parti, sauf si le serveur l'a déjà fait.
+    async fn file_sent(&mut self, session: &mut Mailbox) -> Result<(), Failure> {
+        let waiting = lock(&self.storage).to_file(self.account.id)?;
+        if waiting.is_empty() {
+            return Ok(());
+        }
+        let is_automatic = discover::keeps_sent(&self.account.server.host);
+        if !is_automatic && self.folders.is_empty() {
+            self.folders = self.list(session).await?;
+        }
+        let sent = self.folders.iter().find(|f| f.role == Role::Sent);
+        let folder = sent.map_or("Sent", |f| f.name.as_str());
+        if !is_automatic && sent.is_none() {
+            within(30, session.create(folder)).await?;
+        }
+        for (message, mail_id, raw) in waiting {
+            if !is_automatic {
+                within(30, session.examine(folder)).await?;
+                let query = format!("HEADER Message-ID \"{mail_id}\"");
+                if within(60, session.uid_search(query)).await?.is_empty() {
+                    within(600, session.append(folder, Some("(\\Seen)"), None, raw)).await?;
+                }
+            }
+            lock(&self.storage).filed(message, Utc::now().timestamp())?;
+        }
+        Ok(())
     }
 
     async fn announce_reads(&self, session: &mut Mailbox) -> Result<(), Failure> {
@@ -277,7 +312,8 @@ impl Follower {
         traits: &Traits,
         snapshots: &mut HashMap<String, Snapshot>,
     ) -> Result<(), Failure> {
-        let chosen = folders::choose(self.list(session).await?);
+        self.folders = self.list(session).await?;
+        let chosen = folders::choose(self.folders.clone());
         let names: HashSet<String> = chosen.iter().map(|f| f.name.clone()).collect();
         let mut works = Vec::new();
         for folder in chosen {
@@ -325,7 +361,7 @@ impl Follower {
                 storage.forget(work.id, &work.gone)?;
             }
             storage.keep_folders(self.account.id, &names)?;
-            storage.sweep(self.account.id)?
+            storage.sweep(self.account.id, Utc::now().timestamp())?
         };
         if !removed.is_empty() {
             (self.emit)(Event::Removed(removed));

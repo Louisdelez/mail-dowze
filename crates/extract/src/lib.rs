@@ -11,14 +11,22 @@ use maildowze_core::{Address, Attachment, Link, MediaKind};
 
 use crate::links::Found;
 
+/// Signe les mails écrits par l'app : leur objet ne fait que répéter les premiers mots.
+pub const MAILER: &str = "Mail Dowze";
+
 /// Contenu utile d'un mail.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Mail {
     pub from: Option<Address>,
     /// Destinataires visibles, dans l'ordre du mail.
     pub to: Vec<Address>,
+    /// Objet à afficher, s'il apporte quelque chose.
     pub subject: Option<String>,
+    /// Objet complet.
+    pub title: Option<String>,
     pub text: String,
+    /// Passage auquel l'auteur répond, quand il l'a choisi dans l'app.
+    pub quote: Option<String>,
     /// Les boutons d'abord, puis les liens du texte, enfin les liens de pied de page.
     pub links: Vec<Link>,
     pub files: Vec<File>,
@@ -156,8 +164,20 @@ pub fn read(raw: &[u8]) -> Option<Mail> {
     }
 
     let links = links::arrange(found);
-    let subject = title(message.subject(), is_reply);
+    let is_ours = message
+        .headers()
+        .get("X-Mailer")
+        .is_some_and(|header| header.raw_value().trim_ascii() == MAILER.as_bytes());
+    let subject = title(message.subject(), is_reply).filter(|_| !is_ours);
     let text = tidy::without_echo(&text, subject.as_deref(), &links);
+
+    let (quote, text) = match text.split_once("\n\n") {
+        Some((start, rest)) if is_ours && start.lines().all(|l| l.starts_with("> ")) => (
+            Some(start.replace("\n> ", "\n")[2..].to_owned()),
+            rest.to_owned(),
+        ),
+        _ => (None, text),
+    };
 
     let files = leaves(&message)
         .enumerate()
@@ -184,7 +204,9 @@ pub fn read(raw: &[u8]) -> Option<Mail> {
         from: addresses(message.from()).into_iter().next(),
         to,
         subject,
+        title: message.subject().map(tidy::line).filter(|t| !t.is_empty()),
         text,
+        quote,
         links,
         files,
         date: message

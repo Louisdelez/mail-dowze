@@ -68,6 +68,19 @@ impl From<maildowze_storage::Error> for Failure {
     }
 }
 
+impl From<std::io::Error> for Failure {
+    fn from(error: std::io::Error) -> Self {
+        Self::Network(error.to_string())
+    }
+}
+
+/// Ce que parle le serveur : la demande de chiffrement n'est pas la même.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Protocol {
+    Imap,
+    Smtp,
+}
+
 /// Une réponse qui n'arrive jamais ne doit pas bloquer l'app.
 pub async fn within<T, E: Into<Failure>>(
     seconds: u64,
@@ -117,8 +130,18 @@ impl Connector {
         }
     }
 
-    /// Ouvre une connexion chiffrée, avec un certificat valable pour ce nom.
+    /// Ouvre une boîte, sans s'y identifier.
     pub async fn open(&self, server: &Server) -> Result<Client<Stream>, Failure> {
+        let stream = self.reach(server, Protocol::Imap).await?;
+        let mut client = Client::new(stream);
+        if server.security == Security::Tls {
+            within(20, client.read_response()).await?;
+        }
+        Ok(client)
+    }
+
+    /// Ouvre une connexion chiffrée, avec un certificat valable pour ce nom.
+    pub async fn reach(&self, server: &Server, protocol: Protocol) -> Result<Stream, Failure> {
         let name = ServerName::try_from(server.host.clone())
             .map_err(|_| Failure::Network("Nom de serveur incorrect".into()))?;
         let tls = if is_this_computer(&server.host) {
@@ -138,19 +161,14 @@ impl Connector {
             {
                 Ok(stream) => {
                     return within(20, async {
-                        match server.security {
-                            Security::Tls => {
-                                let stream = tls.connect(name, stream).await.map_err(network)?;
-                                let mut client = Client::new(stream);
-                                client.read_response().await.map_err(network)?;
-                                Ok::<_, Failure>(client)
+                        let stream = match (server.security, protocol) {
+                            (Security::Tls, _) => stream,
+                            (Security::StartTls, Protocol::Imap) => start_tls(stream).await?,
+                            (Security::StartTls, Protocol::Smtp) => {
+                                crate::smtp::start_tls(stream).await?
                             }
-                            Security::StartTls => {
-                                let stream = start_tls(stream).await?;
-                                let stream = tls.connect(name, stream).await.map_err(network)?;
-                                Ok(Client::new(stream))
-                            }
-                        }
+                        };
+                        tls.connect(name, stream).await.map_err(network)
                     })
                     .await;
                 }
@@ -211,7 +229,7 @@ async fn start_tls(mut stream: TcpStream) -> Result<TcpStream, Failure> {
 }
 
 /// Lit une ligne sans jamais prendre plus : la suite appartient à la connexion chiffrée.
-async fn read_line(stream: &mut TcpStream) -> Result<String, Failure> {
+pub async fn read_line(stream: &mut (impl AsyncReadExt + Unpin)) -> Result<String, Failure> {
     let mut line = Vec::new();
     while line.last() != Some(&b'\n') {
         if line.len() > 4096 {

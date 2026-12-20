@@ -5,8 +5,8 @@ use crate::link::{Security, Server};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Access {
-    /// Adresse et mot de passe, sur ce serveur.
-    Password(&'static str),
+    /// Adresse et mot de passe, sur ces serveurs de réception et d'envoi.
+    Password(&'static str, &'static str),
     /// Application à installer sur le même ordinateur, qui ouvre la boîte aux autres apps.
     Bridge,
     /// Seulement par la page du service. Pas encore pris en charge.
@@ -30,7 +30,7 @@ impl Provider {
     /// Serveur à utiliser, y compris pour un domaine personnel hébergé par ce service.
     pub fn server(&self) -> Option<Server> {
         match self.access {
-            Access::Password(host) => Some(Server::secure(host)),
+            Access::Password(host, _) => Some(Server::secure(host)),
             Access::Bridge => Some(Server {
                 host: "127.0.0.1".into(),
                 port: 1143,
@@ -38,6 +38,22 @@ impl Provider {
                 username: None,
             }),
             Access::OwnPage => None,
+        }
+    }
+
+    /// Serveur d'envoi de ce service.
+    pub fn sender(&self) -> Option<Server> {
+        match self.access {
+            // Apple n'accepte l'envoi que sur le port 587.
+            Access::Password(_, host @ "smtp.mail.me.com") => {
+                Some(Server::sender(host, Security::StartTls))
+            }
+            Access::Password(_, host) => Some(Server::sender(host, Security::Tls)),
+            Access::Bridge => Some(Server {
+                port: 1025,
+                ..Server::sender("127.0.0.1", Security::StartTls)
+            }),
+            Access::OwnPage => Some(Server::sender("smtp-mail.outlook.com", Security::StartTls)),
         }
     }
 
@@ -56,7 +72,7 @@ impl Provider {
     pub fn by_host(host: &str) -> Option<&'static Self> {
         PROVIDERS
             .iter()
-            .find(|p| matches!(p.access, Access::Password(known) if known == host))
+            .find(|p| matches!(p.access, Access::Password(known, _) if known == host))
     }
 }
 
@@ -68,7 +84,7 @@ pub const PROVIDERS: &[Provider] = &[
         id: "gmail",
         name: "Gmail",
         domains: &["gmail.com", "googlemail.com"],
-        access: Access::Password("imap.gmail.com"),
+        access: Access::Password("imap.gmail.com", "smtp.gmail.com"),
         advice: Some("Google demande un mot de passe d'application."),
         page: Some("https://myaccount.google.com/apppasswords"),
     },
@@ -93,7 +109,7 @@ pub const PROVIDERS: &[Provider] = &[
         id: "icloud",
         name: "iCloud",
         domains: &["icloud.com", "me.com", "mac.com"],
-        access: Access::Password("imap.mail.me.com"),
+        access: Access::Password("imap.mail.me.com", "smtp.mail.me.com"),
         advice: Some("Apple demande un mot de passe pour application."),
         page: Some("https://account.apple.com"),
     },
@@ -101,7 +117,7 @@ pub const PROVIDERS: &[Provider] = &[
         id: "yahoo",
         name: "Yahoo",
         domains: &["yahoo.com", "yahoo.fr", "ymail.com"],
-        access: Access::Password("imap.mail.yahoo.com"),
+        access: Access::Password("imap.mail.yahoo.com", "smtp.mail.yahoo.com"),
         advice: Some("Yahoo demande un mot de passe d'application."),
         page: Some("https://login.yahoo.com/account/security"),
     },
@@ -117,7 +133,7 @@ pub const PROVIDERS: &[Provider] = &[
         id: "infomaniak",
         name: "Infomaniak",
         domains: &["ik.me", "ikmail.com", "etik.com"],
-        access: Access::Password("mail.infomaniak.com"),
+        access: Access::Password("mail.infomaniak.com", "mail.infomaniak.com"),
         advice: None,
         page: None,
     },
@@ -125,7 +141,7 @@ pub const PROVIDERS: &[Provider] = &[
         id: "gmx",
         name: "GMX",
         domains: &["gmx.ch", "gmx.net", "gmx.de", "gmx.at"],
-        access: Access::Password("imap.gmx.net"),
+        access: Access::Password("imap.gmx.net", "mail.gmx.net"),
         advice: Some("Active d'abord l'accès IMAP dans les réglages de GMX."),
         page: None,
     },
@@ -133,7 +149,7 @@ pub const PROVIDERS: &[Provider] = &[
         id: "bluewin",
         name: "Bluewin",
         domains: &["bluewin.ch"],
-        access: Access::Password("imaps.bluewin.ch"),
+        access: Access::Password("imaps.bluewin.ch", "smtpauths.bluewin.ch"),
         advice: None,
         page: None,
     },
@@ -141,7 +157,7 @@ pub const PROVIDERS: &[Provider] = &[
         id: "gmx-com",
         name: "GMX",
         domains: &["gmx.com"],
-        access: Access::Password("imap.gmx.com"),
+        access: Access::Password("imap.gmx.com", "mail.gmx.com"),
         advice: Some("Active d'abord l'accès IMAP dans les réglages de GMX."),
         page: None,
     },
@@ -149,7 +165,7 @@ pub const PROVIDERS: &[Provider] = &[
         id: "orange",
         name: "Orange",
         domains: &["orange.fr", "wanadoo.fr"],
-        access: Access::Password("imap.orange.fr"),
+        access: Access::Password("imap.orange.fr", "smtp.orange.fr"),
         advice: None,
         page: None,
     },
@@ -157,7 +173,7 @@ pub const PROVIDERS: &[Provider] = &[
         id: "free",
         name: "Free",
         domains: &["free.fr"],
-        access: Access::Password("imap.free.fr"),
+        access: Access::Password("imap.free.fr", "smtp.free.fr"),
         advice: None,
         page: None,
     },
@@ -165,7 +181,7 @@ pub const PROVIDERS: &[Provider] = &[
         id: "sfr",
         name: "SFR",
         domains: &["sfr.fr"],
-        access: Access::Password("imap.sfr.fr"),
+        access: Access::Password("imap.sfr.fr", "smtp.sfr.fr"),
         advice: None,
         page: None,
     },
@@ -173,7 +189,7 @@ pub const PROVIDERS: &[Provider] = &[
         id: "laposte",
         name: "La Poste",
         domains: &["laposte.net"],
-        access: Access::Password("imap.laposte.net"),
+        access: Access::Password("imap.laposte.net", "smtp.laposte.net"),
         advice: None,
         page: None,
     },

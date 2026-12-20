@@ -2,7 +2,7 @@
 
 use hickory_resolver::TokioResolver;
 use hickory_resolver::proto::rr::RData;
-use maildowze_core::{Address, ConnectError, Password, Provider, Server};
+use maildowze_core::{Address, ConnectError, Password, Provider, Security, Server};
 
 use crate::session;
 
@@ -29,6 +29,71 @@ const HOSTS: &[(&str, &str)] = &[
     ("gandi.net", "mail.gandi.net"),
     ("messagingengine.com", "imap.fastmail.com"),
 ];
+
+/// Serveurs d'envoi qui ne portent pas le nom attendu.
+const SENDERS: &[(&str, &str)] = &[
+    ("imap.mail.hostpoint.ch", "asmtp.mail.hostpoint.ch"),
+    ("ssl0.ovh.net", "ssl0.ovh.net"),
+    ("mail.gandi.net", "mail.gandi.net"),
+    ("imap.fastmail.com", "smtp.fastmail.com"),
+];
+
+/// Ces services rangent eux-mêmes une copie de ce qui part.
+pub fn keeps_sent(host: &str) -> bool {
+    host == GMAIL || is_under(host, "office365.com") || session::is_this_computer(host)
+}
+
+/// Serveurs d'envoi à essayer, du plus sûr au moins sûr. Le mot de passe y passera : ils sont
+/// soit connus, soit chez le même fournisseur que la réception.
+pub async fn senders(address: &Address, receiver: &Server) -> Vec<Server> {
+    if let Some(known) = provider(&receiver.host).and_then(Provider::sender) {
+        return vec![known];
+    }
+    if let Some((_, host)) = SENDERS.iter().find(|(host, _)| *host == receiver.host) {
+        return vec![Server::sender(host, Security::Tls)];
+    }
+    let mut hosts = Vec::new();
+    if let Some(rest) = receiver.host.strip_prefix("imap") {
+        hosts.push(format!("smtp{rest}"));
+    }
+    hosts.push(receiver.host.clone());
+    let mut servers: Vec<Server> = hosts
+        .iter()
+        .flat_map(|host| {
+            [Security::Tls, Security::StartTls].map(|security| Server::sender(host, security))
+        })
+        .collect();
+
+    let house = Address::parse(&format!("x@{}", receiver.host))
+        .map(|a| a.organisation_domain().to_owned())
+        .unwrap_or_default();
+    let resolver = TokioResolver::builder_tokio()
+        .ok()
+        .and_then(|b| b.build().ok());
+    if let Some(resolver) = resolver {
+        let name = |service: &str| format!("_{service}._tcp.{}.", address.domain());
+        let (tls, start_tls) = tokio::join!(
+            resolver.srv_lookup(name("submissions")),
+            resolver.srv_lookup(name("submission")),
+        );
+        for (lookup, security) in [(tls, Security::Tls), (start_tls, Security::StartTls)] {
+            for record in lookup.iter().flat_map(|l| l.answers()) {
+                if let RData::SRV(srv) = &record.data {
+                    let host = host_name(&srv.target.to_utf8());
+                    let is_trusted = !house.is_empty() && is_under(&host, &house)
+                        || is_under(&host, address.organisation_domain());
+                    if is_trusted {
+                        servers.push(Server {
+                            port: srv.port,
+                            ..Server::sender(&host, security)
+                        });
+                    }
+                }
+            }
+        }
+    }
+    servers
+}
 
 fn is_under(host: &str, domain: &str) -> bool {
     host == domain
