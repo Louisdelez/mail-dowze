@@ -26,7 +26,7 @@ Sur la machine du système voulu :
 scripts/paquets.sh
 ```
 
-Les fichiers arrivent dans `target/paquets`. Sous Windows, lancer la commande depuis Git Bash. Sous Linux, installer d'abord les bibliothèques listées dans [DEVELOPPEMENT.md](DEVELOPPEMENT.md).
+Les fichiers arrivent dans `target/paquets`. Sous Windows, depuis PowerShell, dans le dossier `apps/desktop` : `cargo packager --release -f nsis`. Sous Linux, installer d'abord les bibliothèques listées dans [DEVELOPPEMENT.md](DEVELOPPEMENT.md).
 
 Sur GitHub : onglet **Actions** → **Paquets** → **Run workflow**. Les trois paquets sont joints à l'exécution.
 

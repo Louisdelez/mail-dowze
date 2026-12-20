@@ -2,7 +2,8 @@
 # Fabrique les paquets d'installation du système où il tourne, dans target/paquets.
 #   macOS   : Mail Dowze.app et Mail-Dowze-<version>-mac-<arch>.dmg
 #   Linux   : .deb
-#   Windows : installateur .exe (NSIS), à lancer depuis Git Bash
+#   Windows : installateur .exe (NSIS). Depuis PowerShell plutôt : dans apps/desktop,
+#             `cargo packager --release -f nsis` (le Perl de Git Bash ne compile pas OpenSSL).
 # Les paquets ne sont pas signés : voir docs/INSTALLER.md.
 set -eu
 cd "$(dirname "$0")/.."
