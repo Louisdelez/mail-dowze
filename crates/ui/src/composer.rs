@@ -1,127 +1,131 @@
-use base64::Engine;
-use base64::engine::general_purpose::STANDARD;
-use chrono::Utc;
+use std::sync::Arc;
+
 use dioxus::html::FileData;
 use dioxus::prelude::*;
-use maildowze_core::{Attachment, ConversationKey, ConversationView, MediaKind};
+use maildowze_core::{ConversationKey, ConversationView, MediaKind, OutgoingFile};
 
 use crate::format::size;
-use crate::icons::{CLOSE, Icon, PLUS, SEND};
-use crate::state::{Section, State};
+use crate::icons::{CLOSE, Icon, MIC, PLUS, SEND};
+use crate::recorder::Recorder;
+use crate::state::State;
 
-/// Au-delà, le fichier est joint sans aperçu.
-const PREVIEW_LIMIT: u64 = 20_000_000;
+/// La plupart des boîtes refusent les mails plus lourds, pièces jointes encodées comprises.
+const LIMIT: u64 = 18_000_000;
 
-fn media_type(name: &str) -> (MediaKind, &'static str) {
+fn media_type(name: &str) -> &'static str {
     let extension = name
         .rsplit_once('.')
         .map(|(_, e)| e.to_lowercase())
         .unwrap_or_default();
     match extension.as_str() {
-        "jpg" | "jpeg" => (MediaKind::Image, "image/jpeg"),
-        "png" => (MediaKind::Image, "image/png"),
-        "gif" => (MediaKind::Image, "image/gif"),
-        "webp" => (MediaKind::Image, "image/webp"),
-        "heic" => (MediaKind::Image, "image/heic"),
-        "mp3" => (MediaKind::Audio, "audio/mpeg"),
-        "m4a" => (MediaKind::Audio, "audio/mp4"),
-        "wav" => (MediaKind::Audio, "audio/wav"),
-        "ogg" => (MediaKind::Audio, "audio/ogg"),
-        "mp4" => (MediaKind::Video, "video/mp4"),
-        "mov" => (MediaKind::Video, "video/quicktime"),
-        "webm" => (MediaKind::Video, "video/webm"),
-        _ => (MediaKind::File, "application/octet-stream"),
+        "jpg" | "jpeg" => "image/jpeg",
+        "png" => "image/png",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "heic" => "image/heic",
+        "mp3" => "audio/mpeg",
+        "m4a" => "audio/mp4",
+        "wav" => "audio/wav",
+        "ogg" => "audio/ogg",
+        "mp4" => "video/mp4",
+        "mov" => "video/quicktime",
+        "webm" => "video/webm",
+        "pdf" => "application/pdf",
+        "txt" => "text/plain",
+        "csv" => "text/csv",
+        "zip" => "application/zip",
+        "doc" => "application/msword",
+        "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "pptx" => "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        _ => "application/octet-stream",
     }
 }
 
-async fn load(file: FileData) -> Attachment {
+async fn load(file: FileData) -> Result<OutgoingFile, String> {
     let name = file.name();
-    let size = file.size();
-    let (kind, mime) = media_type(&name);
-    let preview = if kind != MediaKind::File && size <= PREVIEW_LIMIT {
-        file.read_bytes()
-            .await
-            .ok()
-            .map(|bytes| format!("data:{mime};base64,{}", STANDARD.encode(&bytes)))
-    } else {
-        None
+    let too_big = || {
+        format!(
+            "{name} est trop lourd : un mail transporte environ {} au maximum.",
+            size(LIMIT)
+        )
     };
-    Attachment {
-        name,
-        kind,
-        size,
-        preview,
+    if file.size() > LIMIT {
+        return Err(too_big());
     }
+    let content = file
+        .read_bytes()
+        .await
+        .map_err(|_| format!("{name} ne s'ouvre pas."))?;
+    Ok(OutgoingFile {
+        mime: media_type(&name).into(),
+        content: Arc::new(content.to_vec()),
+        name,
+    })
 }
 
 #[component]
 pub fn Composer(view: ConversationView) -> Element {
     let mut state = use_context::<State>();
+    let mut recording = use_signal(|| false);
     let key = view.key.clone();
 
     // Identité non prouvée : l'avertissement de la conversation explique déjà la situation.
     if view.is_unknown && matches!(key, ConversationKey::Unproven(_)) {
         return rsx! {};
     }
-    // Ne jamais laisser croire qu'un message est parti.
-    if !state.is_demo() {
-        return rsx! {
-            footer { class: "no-reply", "Lecture seule : l'envoi arrive à la prochaine étape" }
-        };
-    }
-    if view.reply_to.is_none() {
+    if view.recipients.is_empty() {
         return rsx! {
             footer { class: "no-reply", "Cette adresse ne reçoit pas de réponse" }
         };
     }
 
     let draft = state.drafts.read().get(&key).cloned().unwrap_or_default();
-    let ready = !draft.text.trim().is_empty() || !draft.attachments.is_empty();
-    let sender = state.sender(&view);
+    let ready = !draft.is_empty();
     let send = {
-        let key = key.clone();
-        move || {
-            let draft = state.drafts.write().remove(&key).unwrap_or_default();
-            let sent = sender.clone().is_some_and(|account| {
-                state.inbox.write().send(
-                    &key,
-                    account,
-                    &draft.text,
-                    draft.attachments.clone(),
-                    Utc::now(),
-                )
-            });
-            if sent {
-                document::eval("document.getElementById('message-field').value = ''");
-                // Répondre à une demande l'accepte : on la retrouve dans les conversations.
-                state.section.set(Section::Conversations);
-            } else {
-                state.drafts.write().insert(key.clone(), draft);
-            }
-        }
+        let view = view.clone();
+        move || state.send_draft(&view)
     };
-    let field_id = format!("{key:?}");
-    let (send_key, mut send_click) = (send.clone(), send);
-    let (input_key, file_key) = (key.clone(), key.clone());
+    let field_id = format!("{key:?}-{}", *state.draft_turn.read());
+    let (send_key, send_click) = (send.clone(), send);
+    let (input_key, file_key, quote_key) = (key.clone(), key.clone(), key.clone());
 
     rsx! {
         footer { class: "composer",
-            if !draft.attachments.is_empty() {
+            if let Some(quote) = &draft.quote {
+                div { class: "answering",
+                    span { class: "menu-text",
+                        small { "Réponse" }
+                        span { "{quote.text}" }
+                    }
+                    button {
+                        class: "icon-button small",
+                        "aria-label": "Ne plus citer ce message",
+                        onclick: move |_| {
+                            if let Some(draft) = state.drafts.write().get_mut(&quote_key) {
+                                draft.quote = None;
+                            }
+                        },
+                        Icon { path: CLOSE }
+                    }
+                }
+            }
+            if !draft.files.is_empty() {
                 ul { class: "pending",
-                    for (index , attachment) in draft.attachments.iter().enumerate() {
-                        li { key: "{index}-{attachment.name}",
-                            span { class: "pending-name", "{attachment.name}" }
-                            small { "{size(attachment.size)}" }
+                    for (index , file) in draft.files.iter().enumerate() {
+                        li { key: "{index}-{file.name}",
+                            span { class: "pending-name", "{file.name}" }
+                            small { "{size(file.content.len() as u64)}" }
                             button {
                                 class: "icon-button small",
-                                "aria-label": "Retirer {attachment.name}",
+                                "aria-label": "Retirer {file.name}",
                                 onclick: {
                                     let key = key.clone();
                                     move |_| {
                                         if let Some(draft) = state.drafts.write().get_mut(&key)
-                                            && index < draft.attachments.len()
+                                            && index < draft.files.len()
                                         {
-                                            draft.attachments.remove(index);
+                                            draft.files.remove(index);
                                         }
                                     }
                                 },
@@ -131,65 +135,137 @@ pub fn Composer(view: ConversationView) -> Element {
                     }
                 }
             }
-            div { class: "composer-line",
-                label { class: "icon-button filled",
-                    input {
-                        class: "hidden-input",
-                        r#type: "file",
-                        multiple: true,
-                        "aria-label": "Joindre une photo, une vidéo, un son ou un fichier",
-                        onchange: move |e| {
-                            let key = file_key.clone();
-                            async move {
-                                for file in e.files() {
-                                    let attachment = load(file).await;
-                                    state.drafts.write().entry(key.clone()).or_default().attachments.push(attachment);
+            if recording() {
+                Recorder {
+                    done: move |file: Option<OutgoingFile>| {
+                        recording.set(false);
+                        if let Some(file) = file {
+                            state.send_files(&view, vec![file]);
+                        }
+                    },
+                }
+            } else {
+                div { class: "composer-line",
+                    label { class: "icon-button filled",
+                        input {
+                            class: "hidden-input",
+                            r#type: "file",
+                            multiple: true,
+                            "aria-label": "Joindre une photo, une vidéo, un son ou un fichier",
+                            onchange: move |e| {
+                                let key = file_key.clone();
+                                async move {
+                                    for file in e.files() {
+                                        match load(file).await {
+                                            Ok(file) => {
+                                                let mut drafts = state.drafts.write();
+                                                let draft = drafts.entry(key.clone()).or_default();
+                                                let total: usize = draft.files.iter().map(|f| f.content.len()).sum();
+                                                if (total + file.content.len()) as u64 > LIMIT {
+                                                    state.notice.set(Some("Ces fichiers sont trop lourds ensemble. Envoie-les en plusieurs messages.".into()));
+                                                } else {
+                                                    draft.files.push(file);
+                                                }
+                                            }
+                                            Err(reason) => state.notice.set(Some(reason)),
+                                        }
+                                    }
                                 }
-                            }
-                        },
+                            },
+                        }
+                        Icon { path: PLUS }
                     }
-                    Icon { path: PLUS }
-                }
-                div { class: "message-pill",
-                // Le champ garde lui-même son texte : le réécrire à chaque lettre en ferait perdre
-                // quand on tape vite. La clé le recrée, avec son brouillon, à chaque conversation.
-                for _ in [()] {
-                    textarea {
-                        key: "{field_id}",
-                        id: "message-field",
-                        rows: "1",
-                        placeholder: "Message",
-                        "aria-label": "Message à {view.title}",
-                        initial_value: "{draft.text}",
-                        onmounted: move |e| async move {
-                            let _ = e.set_focus(true).await;
-                        },
-                        oninput: {
-                            let key = input_key.clone();
-                            move |e: FormEvent| {
-                                state.drafts.write().entry(key.clone()).or_default().text = e.value();
+                    div { class: "message-pill",
+                        // Le champ garde lui-même son texte : le réécrire à chaque lettre en ferait perdre
+                        // quand on tape vite. La clé le recrée, avec son brouillon, à chaque conversation.
+                        for _ in [()] {
+                            textarea {
+                                key: "{field_id}",
+                                id: "message-field",
+                                rows: "1",
+                                placeholder: "Message",
+                                "aria-label": "Message à {view.title}",
+                                initial_value: "{draft.text}",
+                                onmounted: move |e| async move {
+                                    let _ = e.set_focus(true).await;
+                                },
+                                oninput: {
+                                    let key = input_key.clone();
+                                    move |e: FormEvent| {
+                                        state.drafts.write().entry(key.clone()).or_default().text = e.value();
+                                    }
+                                },
+                                onkeydown: {
+                                    let send = send_key.clone();
+                                    move |e: KeyboardEvent| {
+                                        if e.key() == Key::Enter && !e.modifiers().shift() && !e.is_composing() {
+                                            e.prevent_default();
+                                            send();
+                                        }
+                                    }
+                                },
                             }
-                        },
-                        onkeydown: {
-                            let mut send = send_key.clone();
-                            move |e: KeyboardEvent| {
-                                if e.key() == Key::Enter && !e.modifiers().shift() && !e.is_composing() {
-                                    e.prevent_default();
-                                    send();
-                                }
+                        }
+                        if ready {
+                            button {
+                                class: "send",
+                                "aria-label": "Envoyer",
+                                disabled: !ready,
+                                onclick: {
+                                    let send = send_click.clone();
+                                    move |_| send()
+                                },
+                                Icon { path: SEND }
                             }
-                        },
+                        } else {
+                            button {
+                                class: "send mic",
+                                "aria-label": "Enregistrer un message vocal",
+                                onclick: move |_| recording.set(true),
+                                Icon { path: MIC }
+                            }
+                        }
                     }
-                }
-                button {
-                    class: "send",
-                    "aria-label": "Envoyer",
-                    disabled: !ready,
-                    onclick: move |_| send_click(),
-                    Icon { path: SEND }
-                }
                 }
             }
         }
     }
+}
+
+/// Passage d'un message auquel on répond.
+pub fn excerpt(message: &maildowze_core::Message) -> String {
+    const LENGTH: usize = 160;
+    let text = message
+        .text
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let text = if text.is_empty() {
+        message
+            .subject
+            .clone()
+            .or_else(|| {
+                message
+                    .attachments
+                    .first()
+                    .map(|a| crate::format::kind_name(a).to_owned())
+            })
+            .unwrap_or_default()
+    } else {
+        text
+    };
+    if text.chars().count() <= LENGTH {
+        return text;
+    }
+    let start: String = text.chars().take(LENGTH).collect();
+    format!("{}…", start.trim_end())
+}
+
+/// Aperçu d'un fichier pour la démonstration, qui n'a pas de boîte où le relire.
+pub fn data_url(file: &OutgoingFile) -> Option<String> {
+    use base64::Engine;
+    (MediaKind::from_mime(&file.mime) != MediaKind::File).then(|| {
+        let content = base64::engine::general_purpose::STANDARD.encode(file.content.as_slice());
+        format!("data:{};base64,{content}", file.mime)
+    })
 }

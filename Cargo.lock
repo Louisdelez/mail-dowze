@@ -3460,6 +3460,7 @@ dependencies = [
  "futures-channel",
  "futures-util",
  "maildowze-core",
+ "serde",
 ]
 
 [[package]]

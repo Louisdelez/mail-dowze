@@ -171,7 +171,7 @@ pub fn AddAccount() -> Element {
 
 #[component]
 pub fn Accounts() -> Element {
-    let state = use_context::<State>();
+    let mut state = use_context::<State>();
     rsx! {
         PanelHead { title: "Boîtes mail",
             for (address, status) in state.accounts.read().iter().cloned() {
@@ -182,6 +182,15 @@ pub fn Accounts() -> Element {
                 onclick: move |_| state.show_pane(Pane::AddAccount),
                 "Ajouter une adresse mail"
             }
+            label { class: "group field",
+                h3 { "Ton nom, tel que les destinataires le voient" }
+                input {
+                    r#type: "text",
+                    placeholder: "Prénom Nom",
+                    initial_value: "{state.inbox.peek().preferences().name}",
+                    onchange: move |e| state.inbox.write().rename_me(&e.value()),
+                }
+            }
         }
     }
 }
@@ -190,6 +199,7 @@ pub fn Accounts() -> Element {
 fn Account(address: Address, status: Status) -> Element {
     let state = use_context::<State>();
     let mut confirm = use_signal(|| false);
+    let mut sender_open = use_signal(|| false);
     let removed = address.clone();
     rsx! {
         section { class: "group account",
@@ -218,9 +228,123 @@ fn Account(address: Address, status: Status) -> Element {
             if let Status::Offline(reason) = &status {
                 p { "{reason}" }
             }
+            if sender_open() {
+                SenderForm { address: address.clone(), done: move |()| sender_open.set(false) }
+            } else {
+                button { class: "plain", onclick: move |_| sender_open.set(true), "Régler le serveur d'envoi" }
+            }
             if status == Status::Refused {
                 ConnectForm { provider: Provider::of(&address), known: address }
             }
+        }
+    }
+}
+
+/// Réglage manuel d'un serveur.
+#[derive(Clone, Copy, PartialEq)]
+struct ServerInput {
+    host: Signal<String>,
+    port: Signal<String>,
+    security: Signal<Security>,
+    is_sender: bool,
+}
+
+fn use_server_input(is_sender: bool) -> ServerInput {
+    ServerInput {
+        host: use_signal(String::new),
+        port: use_signal(|| usual_port(is_sender, Security::Tls)),
+        security: use_signal(|| Security::Tls),
+        is_sender,
+    }
+}
+
+fn usual_port(is_sender: bool, security: Security) -> String {
+    if is_sender {
+        security.usual_sender_port()
+    } else {
+        security.usual_port()
+    }
+    .to_string()
+}
+
+impl ServerInput {
+    fn fill(mut self, server: &Server) {
+        self.host.set(server.host.clone());
+        self.port.set(server.port.to_string());
+        self.security.set(server.security);
+    }
+
+    fn read(self) -> Option<Server> {
+        let host = self.host.peek().trim().to_lowercase();
+        let port = self.port.peek().trim().parse().ok()?;
+        (!host.is_empty()).then(|| Server {
+            host,
+            port,
+            security: *self.security.peek(),
+            username: None,
+        })
+    }
+}
+
+#[component]
+fn ServerFields(input: ServerInput, label: &'static str, example: &'static str) -> Element {
+    let ServerInput {
+        mut host,
+        mut port,
+        mut security,
+        is_sender,
+    } = input;
+    rsx! {
+        input {
+            r#type: "text",
+            autocapitalize: "off",
+            spellcheck: "false",
+            placeholder: "{example}",
+            "aria-label": "{label}",
+            value: "{host}",
+            oninput: move |e| host.set(e.value()),
+        }
+        div { class: "connect-server",
+            select {
+                "aria-label": "Chiffrement du {label}",
+                onchange: move |e| {
+                    let next = if e.value() == "starttls" { Security::StartTls } else { Security::Tls };
+                    if *port.peek() == usual_port(is_sender, *security.peek()) {
+                        port.set(usual_port(is_sender, next));
+                    }
+                    security.set(next);
+                },
+                option { value: "tls", selected: security() == Security::Tls, "SSL/TLS" }
+                option { value: "starttls", selected: security() == Security::StartTls, "STARTTLS" }
+            }
+            input {
+                r#type: "text",
+                inputmode: "numeric",
+                "aria-label": "Port du {label}",
+                value: "{port}",
+                oninput: move |e| port.set(e.value()),
+            }
+        }
+    }
+}
+
+/// Change le serveur d'envoi d'une boîte déjà connectée.
+#[component]
+fn SenderForm(address: Address, done: Callback) -> Element {
+    let state = use_context::<State>();
+    let input = use_server_input(true);
+    rsx! {
+        form {
+            class: "connect",
+            onsubmit: move |e| {
+                e.prevent_default();
+                if let Some(server) = input.read() {
+                    state.send(Command::SetSender(address.clone(), server));
+                    done.call(());
+                }
+            },
+            ServerFields { input, label: "Serveur SMTP", example: "Serveur SMTP, par exemple smtp.entreprise.ch" }
+            button { class: "capsule prominent", r#type: "submit", "Utiliser ce serveur" }
         }
     }
 }
@@ -308,9 +432,8 @@ fn ConnectForm(known: Option<Address>, provider: Option<&'static Provider>) -> E
     let mut state = use_context::<State>();
     let mut address = use_signal(|| known.as_ref().map(ToString::to_string).unwrap_or_default());
     let mut password = use_signal(String::new);
-    let mut host = use_signal(String::new);
-    let mut port = use_signal(|| Security::Tls.usual_port().to_string());
-    let mut security = use_signal(|| Security::Tls);
+    let receiver = use_server_input(false);
+    let sender = use_server_input(true);
     let mut username = use_signal(String::new);
     let mut manual = use_signal(|| false);
     let mut mistake = use_signal(|| None::<String>);
@@ -319,9 +442,7 @@ fn ConnectForm(known: Option<Address>, provider: Option<&'static Provider>) -> E
     use_effect(move || {
         if let Attempt::Failed(ConnectError::ServerNeeded(found)) = &*state.attempt.read() {
             if let Some(server) = found {
-                host.set(server.host.clone());
-                port.set(server.port.to_string());
-                security.set(server.security);
+                receiver.fill(server);
             }
             manual.set(true);
         }
@@ -356,16 +477,13 @@ fn ConnectForm(known: Option<Address>, provider: Option<&'static Provider>) -> E
             return mistake.set(Some("Écris le mot de passe.".into()));
         }
         let server = if manual() {
-            let name = host.read().trim().to_lowercase();
             let login = username.read().trim().to_owned();
-            match port.read().trim().parse() {
-                Ok(port) if !name.is_empty() => Some(Server {
-                    host: name,
-                    port,
-                    security: security(),
+            match receiver.read() {
+                Some(server) => Some(Server {
                     username: Some(login).filter(|l| !l.is_empty()),
+                    ..server
                 }),
-                _ => return mistake.set(Some("Écris le serveur et son port.".into())),
+                None => return mistake.set(Some("Écris le serveur et son port.".into())),
             }
         } else if let Some(provider) = provider.filter(|p| !is_known && !p.owns(&parsed)) {
             // Un mot de passe ne part jamais chez un autre service que le sien.
@@ -385,6 +503,7 @@ fn ConnectForm(known: Option<Address>, provider: Option<&'static Provider>) -> E
             address: parsed,
             password: Password(password.read().clone()),
             server,
+            sender: sender.read().filter(|_| manual()),
         });
     };
 
@@ -440,35 +559,15 @@ fn ConnectForm(known: Option<Address>, provider: Option<&'static Provider>) -> E
                         }
                     }
                 }
-                input {
-                    r#type: "text",
-                    autocapitalize: "off",
-                    spellcheck: "false",
-                    placeholder: "Serveur IMAP, par exemple imap.entreprise.ch",
-                    "aria-label": "Serveur IMAP",
-                    value: "{host}",
-                    oninput: move |e| host.set(e.value()),
+                ServerFields {
+                    input: receiver,
+                    label: "Serveur IMAP",
+                    example: "Serveur IMAP, par exemple imap.entreprise.ch",
                 }
-                div { class: "connect-server",
-                    select {
-                        "aria-label": "Chiffrement",
-                        onchange: move |e| {
-                            let next = if e.value() == "starttls" { Security::StartTls } else { Security::Tls };
-                            if *port.peek() == security.peek().usual_port().to_string() {
-                                port.set(next.usual_port().to_string());
-                            }
-                            security.set(next);
-                        },
-                        option { value: "tls", selected: security() == Security::Tls, "SSL/TLS" }
-                        option { value: "starttls", selected: security() == Security::StartTls, "STARTTLS" }
-                    }
-                    input {
-                        r#type: "text",
-                        inputmode: "numeric",
-                        "aria-label": "Port",
-                        value: "{port}",
-                        oninput: move |e| port.set(e.value()),
-                    }
+                ServerFields {
+                    input: sender,
+                    label: "Serveur SMTP",
+                    example: "Serveur SMTP, trouvé tout seul si tu laisses vide",
                 }
                 input {
                     r#type: "text",

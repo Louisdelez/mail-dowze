@@ -5,7 +5,7 @@
 [Read this in English](README.en.md) · [Plan du projet](docs/PLAN.md) · [Architecture](docs/ARCHITECTURE.md) · [Développer](docs/DEVELOPPEMENT.md)
 
 > [!WARNING]
-> Projet en cours de construction, pas encore prêt pour un usage quotidien. Aujourd'hui, l'app **lit** les mails mais ne les **envoie pas encore**. Il n'y a pas d'installateur : il faut compiler le code.
+> Projet en cours de construction, pas encore prêt pour un usage quotidien. L'app lit et envoie les mails, mais elle n'a encore été essayée qu'avec des boîtes de test. Il n'y a pas d'installateur : il faut compiler le code.
 
 ## L'idée
 
@@ -26,7 +26,11 @@
 | Contrôle de l'expéditeur (SPF, DKIM, DMARC), blocage, confiance | ✅ |
 | Plusieurs boîtes, ensemble ou séparément | ✅ |
 | Base locale chiffrée, mots de passe dans le trousseau du système | ✅ |
-| Envoi de mails | 🚧 |
+| Envoi : texte, photos, fichiers, réponses citées, 5 s pour annuler | ✅ |
+| Envoi hors ligne : le message part au retour de la connexion | ✅ |
+| Messages vocaux enregistrés dans l'app | ✅ |
+| Conversations de groupe | ✅ |
+| Archiver et supprimer, aussi dans la boîte d'origine | ✅ |
 | Connexion à Outlook et Microsoft 365 | 🚧 |
 | Notifications, installateurs, mises à jour | 🚧 |
 | Badge bleu des entreprises vérifiées | 🚧 |

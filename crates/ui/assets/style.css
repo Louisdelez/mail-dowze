@@ -79,6 +79,7 @@ strong { font-weight: 600; }
 .error { color: var(--red); font-size: 12px; flex-basis: 100%; }
 
 .avatar { width: 44px; height: 44px; flex: none; border-radius: 50%; display: grid; place-items: center; color: #fff; font-family: ui-rounded, -apple-system, "Segoe UI", sans-serif; font-weight: 600; font-size: 19px; }
+.avatar .icon { width: 55%; height: 55%; }
 .avatar[data-company="true"] { border-radius: 26%; }
 .avatar[data-tone="0"] { background: linear-gradient(#7f9cf5, #4562d8); }
 .avatar[data-tone="1"] { background: linear-gradient(#55bfc0, #20898c); }
@@ -191,6 +192,11 @@ strong { font-weight: 600; }
 .to-field { position: relative; flex: 1; display: flex; align-items: center; gap: 8px; }
 .to-field span { color: var(--secondary); }
 .to-field input { flex: 1; height: 38px; cursor: text; }
+.to-field { flex-wrap: wrap; padding: 6px 0; }
+.chip { display: flex; align-items: center; gap: 4px; height: 26px; padding: 0 7px 0 11px; border-radius: 13px; background: var(--fill); font-size: 13px; }
+.chip:hover { background: var(--fill-hover); }
+.chip .icon { width: 12px; height: 12px; stroke-width: 2.4; color: var(--secondary); }
+.capsule:disabled { opacity: .45; }
 .recipients { flex: 1; overflow-y: auto; padding: 8px 12px; }
 .recipient { display: flex; align-items: center; gap: 11px; width: 100%; min-height: 54px; padding: 6px 10px; border-radius: 13px; text-align: left; }
 .recipient:hover { background: var(--fill); }
@@ -215,9 +221,12 @@ strong { font-weight: 600; }
 .messages { padding: 96px 20px 10px; margin-bottom: auto; width: 100%; display: flex; flex-direction: column; }
 .stamp { align-self: center; color: var(--secondary); font-size: 11px; margin: 14px 0 8px; font-variant-numeric: tabular-nums; }
 .message { position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 3px; margin-bottom: 3px; }
-.message[data-mine="true"] { align-items: flex-end; }
+.message[data-mine="true"], .message[data-mine="true"] .content { align-items: flex-end; }
+.line { display: flex; align-items: center; gap: 7px; width: 100%; }
+.message[data-mine="true"] .line { flex-direction: row-reverse; }
+.content { min-width: 0; max-width: min(72%, 480px); display: flex; flex-direction: column; align-items: flex-start; gap: 3px; }
 .message[data-ends="true"] { margin-bottom: 11px; }
-.bubble { position: relative; isolation: isolate; max-width: min(72%, 480px); background: var(--theirs); border-radius: 18px; padding: 7px 13px 8px; overflow-wrap: anywhere; -webkit-user-select: text; user-select: text; cursor: text; }
+.bubble { position: relative; isolation: isolate; max-width: 100%; background: var(--theirs); border-radius: 18px; padding: 7px 13px 8px; overflow-wrap: anywhere; -webkit-user-select: text; user-select: text; cursor: text; }
 .bubble p { white-space: pre-wrap; }
 .message[data-mine="true"] .bubble { background: var(--mine); color: #fff; }
 .bubble[data-tail="true"]::after { content: ""; position: absolute; z-index: -1; bottom: 0; right: -5px; width: 16px; height: 17px; background: var(--mine); clip-path: path("M0 0H11C11 8 12 13 16 17C11 17.5 7 16 4 13Z"); }
@@ -229,15 +238,22 @@ button.card { text-align: left; }
 :is(a, button).card:not(:disabled):hover { filter: brightness(.96); }
 .unfold { margin-top: 4px; font-weight: 600; color: inherit; text-decoration: underline; text-underline-offset: 3px; }
 .more { height: 1px; flex: none; }
-.photo { display: block; width: 320px; max-width: 72%; max-height: 380px; object-fit: cover; border-radius: 18px; }
-.message audio { width: 280px; max-width: 72%; }
-.card { display: flex; align-items: center; gap: 11px; width: 270px; max-width: 72%; min-height: 54px; padding: 8px 13px; border-radius: 18px; background: var(--theirs); }
+.photo { display: block; width: 320px; max-width: 100%; max-height: 380px; object-fit: cover; border-radius: 18px; }
+.message audio { width: 280px; max-width: 100%; }
+.card { display: flex; align-items: center; gap: 11px; width: 270px; max-width: 100%; min-height: 54px; padding: 8px 13px; border-radius: 18px; background: var(--theirs); }
 .card > .icon:first-child { width: 26px; height: 26px; stroke-width: 1.3; }
 .card > .icon:last-child { width: 14px; height: 14px; stroke-width: 2.2; color: var(--secondary); }
 .card-text { flex: 1; min-width: 0; }
 .card-text > * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .card-text small { color: var(--secondary); }
 .status { color: var(--secondary); font-size: 11px; padding-right: 4px; }
+.status .plain { font-size: 11px; padding: 1px 6px; }
+.status[data-problem="true"] { color: var(--red); max-width: min(72%, 480px); text-align: right; }
+.author { color: var(--secondary); font-size: 11px; padding: 4px 0 0 13px; }
+.bubble blockquote { margin: 3px 0 5px -4px; padding: 3px 9px; border-left: 2.5px solid currentColor; border-radius: 4px; font-size: 12.5px; opacity: .78; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.message-actions { flex: none; display: flex; gap: 1px; color: var(--secondary); opacity: 0; transition: opacity .12s; }
+.message:hover .message-actions, .message-actions:focus-within, .message-actions[data-open="true"] { opacity: 1; }
+.message-actions .capsule { height: 26px; font-size: 12px; }
 
 .notice { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin: 4px 16px 10px; padding: 11px 12px 11px 16px; border-radius: 18px; background: var(--fill); }
 .notice-text { flex: 1 1 200px; }
@@ -257,6 +273,15 @@ label.icon-button:focus-within { outline: 3px solid color-mix(in srgb, var(--acc
 .send { width: 28px; height: 28px; margin: 3px; flex: none; border-radius: 50%; display: grid; place-items: center; background: var(--mine); color: #fff; transition: transform .16s, opacity .16s; }
 .send .icon { width: 17px; height: 17px; stroke-width: 2.5; }
 .send:disabled { opacity: 0; transform: scale(.6); }
+.answering { display: flex; align-items: center; gap: 8px; margin: 0 0 8px 43px; padding: 5px 5px 5px 12px; border-radius: 12px; background: var(--fill); border-left: 3px solid var(--mine); font-size: 13px; }
+.send.mic { background: none; color: var(--secondary); }
+.send.mic:hover { background: var(--fill); }
+.send.mic .icon { width: 19px; height: 19px; stroke-width: 1.8; }
+.recorder .message-pill { align-items: center; padding-left: 14px; gap: 9px; }
+.recording-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--secondary); }
+.recording-dot[data-on="true"] { background: #ff3b30; animation: pulse 1.2s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: .3; } }
+.recording-time { flex: 1; font-variant-numeric: tabular-nums; }
 .no-reply { padding: 10px 16px 20px; text-align: center; color: var(--secondary); font-size: 13px; }
 .pending { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 0 8px 43px; }
 .pending li { display: flex; align-items: center; gap: 6px; max-width: 260px; height: 32px; padding: 0 3px 0 13px; border-radius: 16px; background: var(--fill); }
@@ -273,6 +298,7 @@ label.icon-button:focus-within { outline: 3px solid color-mix(in srgb, var(--acc
 .profile-head h2 .badge { width: 18px; height: 18px; }
 .profile-head p { color: var(--secondary); font-size: 13px; }
 .group { flex: none; border-radius: 14px; background: var(--fill); padding: 11px 14px; }
+.field input { width: 100%; height: 26px; cursor: text; }
 .group h3 { font-size: 12px; font-weight: 400; color: var(--secondary); margin-bottom: 2px; }
 .addresses { margin-right: -8px; }
 .addresses li { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-height: 34px; border-bottom: .5px solid var(--separator); }

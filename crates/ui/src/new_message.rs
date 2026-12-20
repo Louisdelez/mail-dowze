@@ -1,8 +1,8 @@
 use dioxus::prelude::*;
-use maildowze_core::{Address, ConversationKey, ConversationView};
+use maildowze_core::{Address, ConversationKey, ConversationView, Kind};
 
 use crate::chrome::DragArea;
-use crate::icons::{Avatar, BACK, Icon, PLUS};
+use crate::icons::{Avatar, BACK, CLOSE, Icon, PEOPLE, PLUS};
 use crate::state::{Pane, State};
 
 const SUGGESTIONS: usize = 8;
@@ -47,13 +47,57 @@ pub fn NewMessage() -> Element {
     let mut state = use_context::<State>();
     let mut query = use_signal(String::new);
     let mut active = use_signal(|| 0_usize);
+    // Groupe en préparation : nom affiché et adresse de chaque participant.
+    let mut group = use_signal(|| None::<Vec<(String, Address)>>);
+    // Change à chaque ajout pour repartir d'un champ vide.
+    let mut added = use_signal(|| 0_u32);
     let contacts = use_memo(move || state.inbox.read().contacts());
-    let found = use_memo(move || suggest(&contacts.read(), &query.read()));
+    let found = use_memo(move || {
+        let mut found = suggest(&contacts.read(), &query.read());
+        if let Some(members) = &*group.read() {
+            let is_member =
+                |a: &Address| members.iter().any(|(_, m)| m.canonical() == a.canonical());
+            found.retain(|recipient| match recipient {
+                Recipient::Contact(view) => {
+                    view.kind != Kind::Group && !view.recipients.iter().any(is_member)
+                }
+                Recipient::New(address) => !is_member(address),
+            });
+        }
+        found
+    });
 
-    let mut choose = move |recipient: Recipient| match recipient {
-        Recipient::Contact(view) => state.open(view.key),
-        Recipient::New(address) => {
-            let key = state.inbox.write().start(&address);
+    let mut choose = move |recipient: Recipient| {
+        if let Some(members) = &mut *group.write() {
+            members.extend(match recipient {
+                Recipient::Contact(view) => view
+                    .recipients
+                    .first()
+                    .map(|a| (view.title.clone(), a.clone())),
+                Recipient::New(address) => Some((address.short_name(), address)),
+            });
+            query.set(String::new());
+            active.set(0);
+            added += 1;
+            return;
+        }
+        match recipient {
+            Recipient::Contact(view) => state.open(view.key),
+            Recipient::New(address) => {
+                let key = state.inbox.write().start(&address);
+                state.open(key);
+            }
+        }
+    };
+    let mut start_group = move || {
+        let members: Vec<Address> = group
+            .peek()
+            .iter()
+            .flatten()
+            .map(|(_, address)| address.clone())
+            .collect();
+        if !members.is_empty() {
+            let key = state.inbox.write().start_group(&members);
             state.open(key);
         }
     };
@@ -71,7 +115,25 @@ pub fn NewMessage() -> Element {
                 }
                 label { class: "to-field",
                     span { "À :" }
+                    for (index , (name , address)) in group.read().iter().flatten().cloned().enumerate() {
+                        button {
+                            key: "{address}",
+                            class: "chip",
+                            title: "{address}",
+                            "aria-label": "Retirer {name}",
+                            onclick: move |e| {
+                                e.prevent_default();
+                                if let Some(members) = &mut *group.write() {
+                                    members.remove(index);
+                                }
+                            },
+                            "{name}"
+                            Icon { path: CLOSE }
+                        }
+                    }
+                    for turn in [added()] {
                     input {
+                        key: "{turn}",
                         r#type: "text",
                         inputmode: "email",
                         autocapitalize: "off",
@@ -108,14 +170,39 @@ pub fn NewMessage() -> Element {
                                         choose(recipient);
                                     }
                                 }
+                                Key::Backspace if query.read().is_empty() => {
+                                    if let Some(members) = &mut *group.write() {
+                                        members.pop();
+                                    }
+                                }
                                 Key::Escape => state.pane.set(Pane::Thread),
                                 _ => {}
                             }
                         },
                     }
+                    }
+                }
+                if group.read().is_some() {
+                    button {
+                        class: "capsule prominent",
+                        disabled: group.read().as_ref().is_none_or(|m| m.len() < 2),
+                        onclick: move |_| start_group(),
+                        "Créer"
+                    }
                 }
             }
             ul { id: "recipients", class: "recipients", role: "listbox", "aria-label": "Destinataires proposés",
+                if group.read().is_none() && query.read().trim().is_empty() {
+                    li { role: "option", "aria-selected": "false",
+                        button { class: "recipient", onclick: move |_| group.set(Some(Vec::new())),
+                            span { class: "avatar", "data-tone": "5", Icon { path: PEOPLE } }
+                            span { class: "menu-text",
+                                strong { "Nouveau groupe" }
+                                small { "Écrire à plusieurs personnes ensemble" }
+                            }
+                        }
+                    }
+                }
                 for (index , recipient) in found.read().iter().cloned().enumerate() {
                     li { key: "{index}", role: "option", "aria-selected": index == active(),
                         button {

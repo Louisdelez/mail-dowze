@@ -32,6 +32,11 @@ pub const FORWARD: &str = "M9.5 5l7 7-7 7";
 pub const CLOSE: &str = "M6.5 6.5l11 11M17.5 6.5l-11 11";
 pub const REMOVE: &str = "M6 12h12";
 pub const SEND: &str = "M12 18.5v-13M6.5 11L12 5.5l5.5 5.5";
+pub const TRASH: &str = "M5 7h14M10 7V5.2a1.2 1.2 0 0 1 1.2-1.2h1.6A1.2 1.2 0 0 1 14 5.2V7M6.8 7l.8 11a2 2 0 0 0 2 1.8h4.8a2 2 0 0 0 2-1.8l.8-11M10.3 11v5M13.7 11v5";
+pub const MIC: &str =
+    "M12 14.5a3 3 0 0 0 3-3v-5a3 3 0 1 0-6 0v5a3 3 0 0 0 3 3zM6 11.5a6 6 0 0 0 12 0M12 17.5v3";
+pub const REPLY: &str = "M10 6L4.5 11.5 10 17M5 11.5h8.5a6 6 0 0 1 6 6v.5";
+pub const PEOPLE: &str = "M9 11.5a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4zM3.5 19c.3-3.2 2.5-5 5.500-5s5.2 1.800 5.500 5M15.500 11.300a2.800 2.800 0 1 0-1-5.400M16.500 14.200c2.300.300 3.800 2 4 4.800";
 pub const FILE: &str = "M13.5 3.5H7.8a2.3 2.3 0 0 0-2.3 2.3v12.4a2.3 2.3 0 0 0 2.3 2.3h8.4a2.3 2.3 0 0 0 2.3-2.3V8.5zM13.5 3.5v5h5";
 pub const SHIELD: &str =
     "M12 3.5l7 2.6v5.2c0 4.3-2.9 7.6-7 9.2-4.1-1.6-7-4.9-7-9.2V6.1zM12 8.5v4M12 15.4v.1";
@@ -75,7 +80,11 @@ pub fn Avatar(id: ConversationKey, title: String, kind: Kind) -> Element {
             "data-tone": "{tone}",
             "data-company": kind == Kind::Company,
             "aria-hidden": "true",
-            "{initial}"
+            if kind == Kind::Group {
+                Icon { path: PEOPLE }
+            } else {
+                "{initial}"
+            }
         }
     }
 }

@@ -31,6 +31,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <key>CFBundleVersion</key><string>1</string>
 <key>CFBundleDevelopmentRegion</key><string>fr</string>
 <key>NSHighResolutionCapable</key><true/>
+<key>NSMicrophoneUsageDescription</key><string>Pour enregistrer tes messages vocaux.</string>
 </dict></plist>
 PLIST
 echo "$app"

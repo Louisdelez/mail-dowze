@@ -10,6 +10,8 @@ use crate::state::State;
 pub fn Profile(view: ConversationView) -> Element {
     let mut state = use_context::<State>();
     let mut confirm_block = use_signal(|| false);
+    let mut confirm_clear = use_signal(|| false);
+    let is_group = view.kind == Kind::Group;
     let unproven = matches!(view.key, ConversationKey::Unproven(_));
 
     let mut services: Vec<String> = view
@@ -26,7 +28,14 @@ pub fn Profile(view: ConversationView) -> Element {
     services.sort();
     services.dedup();
     let services = join(&services);
+    let summary = match view.kind {
+        Kind::Company => format!("Écrit depuis {services}"),
+        Kind::Person => format!("Utilise {services}"),
+        Kind::Group => format!("{} participants et toi", view.addresses.len()),
+    };
     let (block_key, distrust_key) = (view.key.clone(), view.key.clone());
+    let (archive_key, clear_key) = (view.key.clone(), view.key.clone());
+    let is_archived = view.is_archived;
 
     rsx! {
         aside { class: "profile", "aria-label": "Profil",
@@ -48,7 +57,7 @@ pub fn Profile(view: ConversationView) -> Element {
                     }
                 }
                 p {
-                    if view.kind == Kind::Company { "Écrit depuis {services}" } else { "Utilise {services}" }
+                    "{summary}"
                 }
             }
             if let Some(certification) = &view.certification {
@@ -59,7 +68,13 @@ pub fn Profile(view: ConversationView) -> Element {
             }
             section { class: "group",
                 h3 {
-                    if view.addresses.len() > 1 { "Adresses" } else { "Adresse" }
+                    if is_group {
+                        "Participants"
+                    } else if view.addresses.len() > 1 {
+                        "Adresses"
+                    } else {
+                        "Adresse"
+                    }
                 }
                 ul { class: "addresses",
                     for address in view.addresses.iter().cloned() {
@@ -79,7 +94,7 @@ pub fn Profile(view: ConversationView) -> Element {
                         }
                     }
                 }
-                if !unproven {
+                if !unproven && !is_group {
                     AddAddress { conversation: view.key.clone() }
                 }
             }
@@ -92,6 +107,22 @@ pub fn Profile(view: ConversationView) -> Element {
                     },
                     "Ne plus faire confiance"
                 }
+            }
+            button {
+                class: "group action",
+                onclick: move |_| state.archive(&archive_key, !is_archived),
+                if is_archived { "Sortir des archives" } else { "Archiver" }
+            }
+            button {
+                class: "group action block",
+                onclick: move |_| {
+                    if confirm_clear() {
+                        state.clear(&clear_key);
+                    } else {
+                        confirm_clear.set(true);
+                    }
+                },
+                if confirm_clear() { "Tout mettre à la corbeille" } else { "Supprimer la conversation" }
             }
             button {
                 class: "group action block",

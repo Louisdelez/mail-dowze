@@ -208,6 +208,7 @@ impl Engine {
             jobs,
             attempts: HashMap::new(),
             folders: Vec::new(),
+            moves_waiting: false,
         };
         // L'ancienne synchronisation s'arrête avant que la nouvelle commence.
         self.links.remove(&id);

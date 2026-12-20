@@ -1,6 +1,6 @@
 use chrono::Utc;
 use dioxus::prelude::*;
-use maildowze_core::{ConversationKey, ConversationView, Status};
+use maildowze_core::{ConversationKey, ConversationView, Kind, Status};
 
 use crate::accounts::{AccountButton, describe};
 use crate::chrome::DragArea;
@@ -22,19 +22,19 @@ pub fn Sidebar() -> Element {
     let mut query = use_signal(String::new);
     let composing = *state.pane.read() == Pane::NewMessage;
 
-    let in_requests = *state.section.read() == Section::Requests;
+    let section = *state.section.read();
 
     let mut limit = use_signal(|| PAGE);
 
     let shown = use_memo(move || {
-        let in_requests = *state.section.read() == Section::Requests;
+        let section = *state.section.read();
         let query = query.read().trim().to_lowercase();
         let found = (!query.is_empty()).then(|| state.inbox.read().search(&query));
         state
             .views
             .read()
             .iter()
-            .filter(|view| view.is_unknown == in_requests)
+            .filter(|view| Section::of(view) == section)
             .filter(|view| {
                 found
                     .as_ref()
@@ -43,14 +43,22 @@ pub fn Sidebar() -> Element {
             .cloned()
             .collect::<Vec<_>>()
     });
-    let pending = state.views.read().iter().filter(|v| v.is_unknown).count();
+    let count = |section| {
+        let views = state.views.read();
+        views.iter().filter(|v| Section::of(v) == section).count()
+    };
+    let others = [
+        ("Demandes", Section::Requests, count(Section::Requests)),
+        ("Archivées", Section::Archived, count(Section::Archived)),
+    ];
+    let at_home = section == Section::Conversations;
     let shown = shown.read();
 
     rsx! {
         nav { class: "sidebar", "aria-label": "Conversations",
             header { class: "sidebar-head",
                 DragArea {}
-                if in_requests {
+                if !at_home {
                     button {
                         class: "icon-button leading",
                         "aria-label": "Retour aux conversations",
@@ -71,7 +79,13 @@ pub fn Sidebar() -> Element {
                     }
                 }
             }
-            h1 { if in_requests { "Demandes" } else { "Messages" } }
+            h1 {
+                match section {
+                    Section::Conversations => "Messages",
+                    Section::Requests => "Demandes",
+                    Section::Archived => "Archivées",
+                }
+            }
             label { class: "search",
                 Icon { path: SEARCH }
                 input {
@@ -85,23 +99,24 @@ pub fn Sidebar() -> Element {
                 }
             }
             SyncLine {}
-            if !in_requests && pending > 0 && query.read().trim().is_empty() {
+            for (name , target , number) in others.into_iter().filter(|(.., number)| at_home && *number > 0 && query.read().trim().is_empty()) {
                 button {
+                    key: "{name}",
                     class: "requests-link",
                     onclick: move |_| {
                         state.close();
                         state.pane.set(Pane::Thread);
                         limit.set(PAGE);
-                        state.section.set(Section::Requests);
+                        state.section.set(target);
                     },
-                    span { "Demandes" }
-                    span { class: "requests-count", "{pending}" }
+                    span { "{name}" }
+                    span { class: "requests-count", "{number}" }
                     Icon { path: FORWARD }
                 }
             }
             ul { class: "list",
                 // Comme dans Messages, le message en préparation a déjà sa ligne.
-                if composing && !in_requests {
+                if composing && at_home {
                     li {
                         div { class: "row", "aria-current": "true",
                             span { class: "dot" }
@@ -137,10 +152,12 @@ pub fn Sidebar() -> Element {
                 p { class: "hint",
                     if !query.read().trim().is_empty() {
                         "Aucun résultat."
-                    } else if in_requests {
-                        "Aucune demande en attente."
                     } else {
-                        "Aucune conversation."
+                        match section {
+                            Section::Conversations => "Aucune conversation.",
+                            Section::Requests => "Aucune demande en attente.",
+                            Section::Archived => "Aucune conversation archivée.",
+                        }
                     }
                 }
             }
@@ -186,7 +203,15 @@ fn SyncLine() -> Element {
 fn Row(view: ConversationView) -> Element {
     let state = use_context::<State>();
     let active = state.selected.read().as_ref() == Some(&view.key);
-    let last = view.last.as_deref().map(preview).unwrap_or_default();
+    let last = view
+        .last
+        .as_deref()
+        .map(|message| {
+            let author =
+                (view.kind == Kind::Group).then(|| state.inbox.peek().name_of(&message.address));
+            preview(message, author.as_deref())
+        })
+        .unwrap_or_default();
     let time = view
         .last
         .as_ref()

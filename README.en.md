@@ -5,7 +5,7 @@
 [Lire en français](README.md) · [Project plan](docs/PLAN.md) · [Architecture](docs/ARCHITECTURE.md) · [Development](docs/DEVELOPPEMENT.md) (these documents and the app are in French)
 
 > [!WARNING]
-> Work in progress, not ready for daily use. Today the app **reads** mail but **cannot send it yet**. There is no installer: you need to build it from source.
+> Work in progress, not ready for daily use. The app reads and sends mail, but it has only been tried with test mailboxes so far. There is no installer: you need to build it from source.
 
 ## The idea
 
@@ -26,7 +26,11 @@
 | Sender checks (SPF, DKIM, DMARC), blocking, trusting | ✅ |
 | Several mailboxes, together or one at a time | ✅ |
 | Encrypted local database, passwords in the system keychain | ✅ |
-| Sending mail | 🚧 |
+| Sending: text, photos, files, quoted replies, 5 s to undo | ✅ |
+| Offline sending: the message leaves when the connection is back | ✅ |
+| Voice messages recorded in the app | ✅ |
+| Group conversations | ✅ |
+| Archive and delete, also in the original mailbox | ✅ |
 | Outlook and Microsoft 365 | 🚧 |
 | Notifications, installers, updates | 🚧 |
 | Verified company badge | 🚧 |

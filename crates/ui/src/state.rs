@@ -1,16 +1,31 @@
 use std::collections::BTreeMap;
 
-use chrono::Utc;
+use chrono::{Duration, Utc};
 use dioxus::prelude::*;
 use maildowze_core::{
     Address, Attachment, Command, ConnectError, ConversationKey, ConversationView, Directory,
-    Event, Inbox, Preferences, Status, sample,
+    Event, Inbox, Message, Outgoing, OutgoingFile, Preferences, Status, sample,
 };
+
+use crate::composer::{data_url, excerpt};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Section {
     Conversations,
     Requests,
+    Archived,
+}
+
+impl Section {
+    pub fn of(view: &ConversationView) -> Self {
+        if view.is_archived {
+            Self::Archived
+        } else if view.is_unknown {
+            Self::Requests
+        } else {
+            Self::Conversations
+        }
+    }
 }
 
 /// Ce qu'affiche la partie droite.
@@ -46,8 +61,25 @@ pub enum Attempt {
 #[derive(Clone, Default, PartialEq)]
 pub struct Draft {
     pub text: String,
-    pub attachments: Vec<Attachment>,
+    pub files: Vec<OutgoingFile>,
+    pub quote: Option<Quote>,
 }
+
+impl Draft {
+    pub fn is_empty(&self) -> bool {
+        self.text.trim().is_empty() && self.files.is_empty()
+    }
+}
+
+/// Message auquel l'utilisateur a choisi de répondre.
+#[derive(Clone, PartialEq)]
+pub struct Quote {
+    pub message: u64,
+    pub text: String,
+}
+
+/// Au-delà, un message ouvre un nouvel échange au lieu de répondre au précédent.
+const SAME_EXCHANGE: Duration = Duration::days(7);
 
 /// Pièce jointe demandée à la boîte d'origine : message, puis position.
 pub type FileKey = (u64, usize);
@@ -73,6 +105,8 @@ pub struct State {
     pub selected: Signal<Option<ConversationKey>>,
     pub profile_open: Signal<bool>,
     pub drafts: Signal<BTreeMap<ConversationKey, Draft>>,
+    /// Change quand l'app remplace elle-même le texte en préparation.
+    pub draft_turn: Signal<u32>,
     pub files: Signal<BTreeMap<FileKey, FileState>>,
     pub notice: Signal<Option<String>>,
     /// Dernières préférences enregistrées sur l'ordinateur.
@@ -100,6 +134,7 @@ impl State {
             selected: Signal::new(None),
             profile_open: Signal::new(false),
             drafts: Signal::new(BTreeMap::new()),
+            draft_turn: Signal::new(0),
             files: Signal::new(BTreeMap::new()),
             notice: Signal::new(None),
             saved: Signal::new(Preferences::default()),
@@ -178,11 +213,7 @@ impl State {
         let Some(key) = self.selected.peek().clone() else {
             return;
         };
-        let has_draft = self
-            .drafts
-            .peek()
-            .get(&key)
-            .is_some_and(|d| !d.text.trim().is_empty() || !d.attachments.is_empty());
+        let has_draft = self.drafts.peek().get(&key).is_some_and(|d| !d.is_empty());
         let is_empty = self
             .views
             .peek()
@@ -191,6 +222,130 @@ impl State {
         if is_empty && !has_draft {
             self.inbox.write().leave(&key);
         }
+    }
+
+    /// Envoie le message en préparation dans cette conversation.
+    pub fn send_draft(mut self, view: &ConversationView) {
+        let draft = self.drafts.peek().get(&view.key).cloned();
+        let Some(draft) = draft.filter(|d| !d.is_empty()) else {
+            return;
+        };
+        if self.deliver(view, draft) {
+            self.drafts.write().remove(&view.key);
+            self.draft_turn += 1;
+        }
+    }
+
+    /// Envoie des fichiers tout de suite, sans toucher au message en préparation.
+    pub fn send_files(mut self, view: &ConversationView, files: Vec<OutgoingFile>) {
+        self.deliver(
+            view,
+            Draft {
+                files,
+                ..Draft::default()
+            },
+        );
+    }
+
+    fn deliver(&mut self, view: &ConversationView, draft: Draft) -> bool {
+        let Some(account) = self.sender(view) else {
+            return false;
+        };
+        if self.is_demo() {
+            let attachments = draft
+                .files
+                .iter()
+                .map(|file| Attachment {
+                    preview: data_url(file),
+                    ..file.describe()
+                })
+                .collect();
+            let quote = draft.quote.map(|q| q.text);
+            let now = Utc::now();
+            if !self
+                .inbox
+                .write()
+                .send(&view.key, account, &draft.text, quote, attachments, now)
+            {
+                return false;
+            }
+        } else {
+            let follows = match &draft.quote {
+                Some(quote) => Some(quote.message),
+                None => view
+                    .last
+                    .as_ref()
+                    .filter(|m| Utc::now() - m.at < SAME_EXCHANGE)
+                    .map(|m| m.id),
+            };
+            self.send(Command::Send(Outgoing {
+                account,
+                to: view.recipients.clone(),
+                unproven: matches!(view.key, ConversationKey::Unproven(_)),
+                follows,
+                quote: draft.quote.map(|q| q.text),
+                text: draft.text,
+                files: draft.files,
+            }));
+        }
+        // Répondre à une demande l'accepte : on la retrouve dans les conversations.
+        if *self.section.peek() == Section::Requests {
+            self.section.set(Section::Conversations);
+        }
+        true
+    }
+
+    /// Cite ce message dans la réponse en préparation.
+    pub fn answer(mut self, message: &Message) {
+        let Some(key) = self.selected.peek().clone() else {
+            return;
+        };
+        self.drafts.write().entry(key).or_default().quote = Some(Quote {
+            message: message.id,
+            text: excerpt(message),
+        });
+        document::eval("document.getElementById('message-field')?.focus()");
+    }
+
+    /// Met un message à la corbeille.
+    pub fn delete(mut self, id: u64) {
+        self.inbox.write().remove(id);
+        if !self.is_demo() {
+            self.send(Command::Delete(vec![id]));
+        }
+    }
+
+    /// Met toute la conversation à la corbeille.
+    pub fn clear(mut self, key: &ConversationKey) {
+        self.close();
+        let ids = self.inbox.write().clear(key);
+        self.drafts.write().remove(key);
+        if !self.is_demo() && !ids.is_empty() {
+            self.send(Command::Delete(ids));
+        }
+    }
+
+    pub fn archive(mut self, key: &ConversationKey, archived: bool) {
+        if archived {
+            self.close();
+        }
+        let ids = self.inbox.write().archive(key, archived);
+        if !self.is_demo() && !ids.is_empty() {
+            self.send(Command::Archive(ids, archived));
+        }
+        if !archived {
+            self.section.set(Section::Conversations);
+        }
+    }
+
+    fn own_accounts(&mut self) {
+        let accounts: Vec<Address> = self
+            .accounts
+            .peek()
+            .iter()
+            .map(|(a, _)| a.clone())
+            .collect();
+        self.inbox.write().own(accounts);
     }
 
     /// Marque comme lue la conversation affichée, ici et dans la boîte d'origine.
@@ -291,6 +446,7 @@ impl State {
                 messages,
             } => {
                 let mut inbox = empty_inbox();
+                inbox.own(accounts.iter().cloned());
                 inbox.restore(preferences.clone());
                 for message in messages {
                     inbox.insert(message);
@@ -322,6 +478,7 @@ impl State {
                 self.attempt.set(Attempt::Idle);
                 let is_new = self.accounts.peek().iter().all(|(a, _)| *a != address);
                 self.set_status(address.clone(), Status::Connecting);
+                self.own_accounts();
                 // La boîte ajoutée s'affiche aussitôt ; une boîte reconnectée ne change rien.
                 if is_new {
                     self.show_account(if self.accounts.peek().len() > 1 {
@@ -335,6 +492,7 @@ impl State {
             Event::ConnectFailed(error) => self.attempt.set(Attempt::Failed(error)),
             Event::Disconnected(address) => {
                 self.accounts.write().retain(|(a, _)| *a != address);
+                self.own_accounts();
                 if self.inbox.peek().shown() == Some(&address) {
                     self.inbox.write().show(None);
                 }
@@ -351,6 +509,33 @@ impl State {
                 for id in ids {
                     inbox.remove(id);
                 }
+            }
+            Event::Delivery(id, delivery) => {
+                self.inbox
+                    .write()
+                    .update(id, |message| message.delivery = delivery);
+            }
+            Event::Returned { id, text, files } => {
+                let Some(key) = self.inbox.peek().key_of(id) else {
+                    return;
+                };
+                // Le message repris était le seul : la conversation ouverte reste affichée.
+                if self.selected.peek().as_ref() == Some(&key) {
+                    self.inbox.write().hold(key.clone());
+                }
+                let quote = self.inbox.write().remove(id).and_then(|m| m.quote.clone());
+                let mut drafts = self.drafts.write();
+                let draft = drafts.entry(key).or_default();
+                draft.text = match draft.text.trim() {
+                    "" => text,
+                    written => format!("{text}\n{written}"),
+                };
+                draft.files.splice(0..0, files);
+                if draft.quote.is_none() {
+                    draft.quote = quote.map(|text| Quote { message: id, text });
+                }
+                drop(drafts);
+                self.draft_turn += 1;
             }
             Event::Read(changes) => {
                 let mut inbox = self.inbox.write();

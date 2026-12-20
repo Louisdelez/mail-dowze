@@ -79,7 +79,7 @@ mod trial {
     use maildowze_core::{Address, Command, Password, Security, Server};
     use tokio::sync::mpsc::UnboundedSender;
 
-    /// Fichier de lignes « adresse mot-de-passe serveur port tls|starttls [nom] ».
+    /// Fichier de lignes « adresse mot-de-passe serveur port tls|starttls port-envoi [nom] ».
     pub fn accounts() -> Option<String> {
         std::env::var_os("MAIL_DOWZE_DATA")?;
         std::fs::read_to_string(std::env::var_os("MAIL_DOWZE_CONNECT")?).ok()
@@ -88,10 +88,21 @@ mod trial {
     pub fn connect(commands: &UnboundedSender<Command>) {
         for line in accounts().unwrap_or_default().lines() {
             let fields: Vec<&str> = line.split_whitespace().collect();
-            let [address, password, host, port, security, username @ ..] = fields.as_slice() else {
+            let [
+                address,
+                password,
+                host,
+                port,
+                security,
+                sender,
+                username @ ..,
+            ] = fields.as_slice()
+            else {
                 continue;
             };
-            let (Ok(address), Ok(port)) = (Address::parse(address), port.parse()) else {
+            let (Ok(address), Ok(port), Ok(sender)) =
+                (Address::parse(address), port.parse(), sender.parse())
+            else {
                 continue;
             };
             let _ = commands.send(Command::Connect {
@@ -106,6 +117,10 @@ mod trial {
                         Security::Tls
                     },
                     username: username.first().map(|name| (*name).to_owned()),
+                }),
+                sender: Some(Server {
+                    port: sender,
+                    ..Server::secure(host)
                 }),
             });
         }

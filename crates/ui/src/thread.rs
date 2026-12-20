@@ -3,13 +3,14 @@ use std::sync::Arc;
 use chrono::{Duration, Utc};
 use dioxus::prelude::*;
 use maildowze_core::{
-    Attachment, ConversationKey, ConversationView, Direction, Link, MediaKind, Message,
+    Attachment, Command, ConversationKey, ConversationView, Delivery, Direction, Kind, Link,
+    MediaKind, Message, UNDO_SECONDS,
 };
 
 use crate::chrome::DragArea;
 use crate::composer::Composer;
 use crate::format::{clock, day_label, local_day, shorten, size};
-use crate::icons::{Avatar, BACK, Badge, FILE, FORWARD, Icon, SHIELD};
+use crate::icons::{Avatar, BACK, Badge, FILE, FORWARD, Icon, REPLY, SHIELD, TRASH};
 use crate::state::{FileState, Section, State};
 
 /// Une nouvelle heure s'affiche après un silence plus long que ceci.
@@ -21,13 +22,14 @@ const PAGE: usize = 60;
 /// Un mail commercial contient souvent des dizaines de liens.
 const LINKS: usize = 3;
 
-/// Une image plus lourde attend qu'on la demande.
-const AUTOMATIC_IMAGE: u64 = 10_000_000;
+/// Une image ou un son plus lourd attend qu'on la demande.
+const AUTOMATIC_MEDIA: u64 = 10_000_000;
 
 /// Message accompagné de sa place dans la suite de bulles.
 struct Item {
     message: Arc<Message>,
     stamp: Option<(String, String)>,
+    starts_run: bool,
     ends_run: bool,
     is_last: bool,
 }
@@ -40,6 +42,14 @@ fn arrange(messages: &[Arc<Message>]) -> Vec<Item> {
             local_day(before) != local_day(at) || at - before > STAMP_GAP
         }
     };
+    let breaks = |index: usize| {
+        index == 0
+            || index >= messages.len()
+            || messages[index - 1].direction != messages[index].direction
+            || messages[index].direction == Direction::Incoming
+                && messages[index - 1].address != messages[index].address
+            || needs_stamp(index)
+    };
     messages
         .iter()
         .enumerate()
@@ -47,9 +57,8 @@ fn arrange(messages: &[Arc<Message>]) -> Vec<Item> {
             message: message.clone(),
             stamp: needs_stamp(index)
                 .then(|| (day_label(local_day(message.at), today), clock(message.at))),
-            ends_run: messages
-                .get(index + 1)
-                .is_none_or(|next| next.direction != message.direction || needs_stamp(index + 1)),
+            starts_run: breaks(index),
+            ends_run: breaks(index + 1),
             is_last: index + 1 == messages.len(),
         })
         .collect()
@@ -59,6 +68,7 @@ fn arrange(messages: &[Arc<Message>]) -> Vec<Item> {
 pub fn Thread(view: ConversationView) -> Element {
     let mut state = use_context::<State>();
     let unproven = matches!(view.key, ConversationKey::Unproven(_));
+    let is_group = view.kind == Kind::Group;
     let mut limit = use_signal(|| PAGE);
     let messages = state.inbox.read().messages(&view.key);
     let hidden = messages.len().saturating_sub(limit());
@@ -114,7 +124,14 @@ pub fn Thread(view: ConversationView) -> Element {
                                     " {time}"
                                 }
                             }
-                            MessageRow { message: item.message, ends_run: item.ends_run, is_last: item.is_last }
+                            MessageRow {
+                                author: (is_group && item.starts_run && item.message.direction == Direction::Incoming)
+                                    .then(|| state.inbox.read().name_of(&item.message.address)),
+                                can_answer: !view.recipients.is_empty(),
+                                message: item.message,
+                                ends_run: item.ends_run,
+                                is_last: item.is_last,
+                            }
                         }
                     }
                 }
@@ -175,10 +192,17 @@ fn UnknownSender(view: ConversationView, unproven: bool) -> Element {
 }
 
 #[component]
-fn MessageRow(message: Arc<Message>, ends_run: bool, is_last: bool) -> Element {
+fn MessageRow(
+    message: Arc<Message>,
+    author: Option<String>,
+    can_answer: bool,
+    ends_run: bool,
+    is_last: bool,
+) -> Element {
     let mine = message.direction == Direction::Outgoing;
     let fresh = mine && Utc::now() - message.at < Duration::seconds(2);
-    let has_bubble = message.subject.is_some() || !message.text.is_empty();
+    let has_bubble =
+        message.subject.is_some() || message.quote.is_some() || !message.text.is_empty();
     rsx! {
         li {
             class: "message",
@@ -186,24 +210,103 @@ fn MessageRow(message: Arc<Message>, ends_run: bool, is_last: bool) -> Element {
             "data-ends": ends_run,
             "data-fresh": fresh,
             title: "{clock(message.at)}",
-            for (index , attachment) in message.attachments.iter().cloned().enumerate() {
-                Media { file: (message.id, index), attachment }
+            if let Some(author) = author {
+                small { class: "author", "{author}" }
             }
-            if has_bubble {
-                div { class: "bubble", "data-tail": ends_run && message.links.is_empty(),
-                    if let Some(subject) = &message.subject {
-                        strong { "{subject}" }
+            div { class: "line",
+                div { class: "content",
+                    for (index , attachment) in message.attachments.iter().cloned().enumerate() {
+                        Media { file: (message.id, index), attachment }
                     }
-                    if !message.text.is_empty() {
-                        Body { text: message.text.clone() }
+                    if has_bubble {
+                        div { class: "bubble", "data-tail": ends_run && message.links.is_empty(),
+                            if let Some(quote) = &message.quote {
+                                blockquote { "{quote}" }
+                            }
+                            if let Some(subject) = &message.subject {
+                                strong { "{subject}" }
+                            }
+                            if !message.text.is_empty() {
+                                Body { text: message.text.clone() }
+                            }
+                        }
+                    }
+                    if !message.links.is_empty() {
+                        Links { links: message.links.clone() }
                     }
                 }
+                Actions { message: message.clone(), can_answer }
             }
-            if !message.links.is_empty() {
-                Links { links: message.links.clone() }
+            if mine && (is_last || message.delivery != Delivery::Done) {
+                Progress { id: message.id, delivery: message.delivery.clone(), at: message.at }
             }
-            if mine && is_last {
-                small { class: "status", "Envoyé" }
+        }
+    }
+}
+
+/// Où en est un message écrit ici.
+#[component]
+fn Progress(id: u64, delivery: Delivery, at: chrono::DateTime<Utc>) -> Element {
+    let state = use_context::<State>();
+    let has_waited = move || Utc::now() - at > Duration::seconds(UNDO_SECONDS + 4);
+    let mut waited = use_signal(has_waited);
+    use_future(move || async move {
+        while !has_waited() {
+            let pause =
+                document::eval("await new Promise((r) => setTimeout(r, 1000)); return true");
+            if pause.join::<bool>().await.is_err() {
+                return;
+            }
+        }
+        waited.set(true);
+    });
+    rsx! {
+        small { class: "status", "data-problem": matches!(delivery, Delivery::Failed(_)),
+            match &delivery {
+                Delivery::Done => rsx! { "Envoyé" },
+                Delivery::Waiting => rsx! {
+                    if waited() {
+                        "Partira au retour de la connexion"
+                    } else {
+                        "Envoi…"
+                    }
+                    button { class: "plain", onclick: move |_| state.send(Command::Cancel(id)), "Annuler" }
+                },
+                Delivery::Failed(reason) => rsx! {
+                    span { role: "alert", "Pas envoyé. {reason}" }
+                    button { class: "plain", onclick: move |_| state.send(Command::Retry(id)), "Réessayer" }
+                    button { class: "plain", onclick: move |_| state.send(Command::Cancel(id)), "Modifier" }
+                },
+            }
+        }
+    }
+}
+
+/// Répondre ou supprimer, au survol du message.
+#[component]
+fn Actions(message: Arc<Message>, can_answer: bool) -> Element {
+    let state = use_context::<State>();
+    let mut confirm = use_signal(|| false);
+    let id = message.id;
+    rsx! {
+        div { class: "message-actions", "data-open": confirm(), onmouseleave: move |_| confirm.set(false),
+            if confirm() {
+                button { class: "capsule destructive", onclick: move |_| state.delete(id), "Supprimer" }
+            } else {
+                if can_answer && message.delivery == Delivery::Done {
+                    button {
+                        class: "icon-button small",
+                        "aria-label": "Répondre à ce message",
+                        onclick: move |_| state.answer(&message),
+                        Icon { path: REPLY }
+                    }
+                }
+                button {
+                    class: "icon-button small",
+                    "aria-label": "Supprimer ce message",
+                    onclick: move |_| confirm.set(true),
+                    Icon { path: TRASH }
+                }
             }
         }
     }
@@ -269,7 +372,8 @@ fn Media(file: (u64, usize), attachment: Attachment) -> Element {
             video { class: "photo", controls: true, src }
         },
         (kind, _) => {
-            let is_automatic = kind == MediaKind::Image && attachment.size <= AUTOMATIC_IMAGE;
+            let is_automatic = matches!(kind, MediaKind::Image | MediaKind::Audio)
+                && attachment.size <= AUTOMATIC_MEDIA;
             let detail = match progress {
                 Some(FileState::Waiting) => "Téléchargement…".to_owned(),
                 Some(FileState::Saved) => "Dans tes téléchargements".to_owned(),

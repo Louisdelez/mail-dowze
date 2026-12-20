@@ -8,7 +8,7 @@ Mail Dowze est un workspace Cargo. Chaque crate a un seul rôle, et l'interface 
 | `crates/extract` | Transforme un mail brut en texte, liens et pièces jointes |
 | `crates/trust` | Contrôle l'expéditeur : SPF, DKIM, DMARC |
 | `crates/storage` | Base SQLite chiffrée, et mots de passe dans le trousseau du système |
-| `crates/mail` | Connexion aux boîtes et synchronisation |
+| `crates/mail` | Connexion aux boîtes (IMAP), synchronisation, envoi (SMTP) |
 | `crates/ui` | Écrans Dioxus |
 | `apps/desktop` | Fenêtre native, reliée au moteur mail |
 
@@ -19,6 +19,19 @@ Mail Dowze est un workspace Cargo. Chaque crate a un seul rôle, et l'interface 
 3. `extract` en tire le texte, les liens et les fichiers.
 4. `storage` le range dans la base chiffrée.
 5. `core` le place dans une conversation, et `ui` l'affiche.
+
+## Le trajet d'un message envoyé
+
+1. `ui` envoie `Command::Send` ; le message apparaît tout de suite, marqué « Envoi… ».
+2. `storage` le garde dans la file `outbox` avec son étape : en attente, en cours, parti, échoué, rangé.
+3. Après 5 secondes sans « Annuler », le facteur de la boîte (`mail/src/postman.rs`) l'envoie par SMTP. Sans réseau, il réessaie plus tard, même après un redémarrage.
+4. Une fois parti, une copie est rangée dans « Envoyés », sauf si le fournisseur l'a déjà fait. La même empreinte évite tout doublon quand la boîte la relit.
+
+Un message dont on ne sait pas s'il est parti (coupure pendant l'envoi) n'est jamais renvoyé tout seul : l'app le signale et laisse choisir.
+
+## Archiver et supprimer
+
+L'app note d'abord le déplacement dans la base, puis l'applique sur le serveur au début du passage suivant : archives ou corbeille de la boîte (créées si besoin), étiquettes chez Gmail. Un message mis à la corbeille disparaît aussitôt de l'app.
 
 ## Interface et moteur
 

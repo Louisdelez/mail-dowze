@@ -1210,7 +1210,7 @@ mod tests {
             .queue(account.id, outgoing("a"), &to, b"mail", 10)
             .unwrap();
         assert_eq!(queued.delivery, Delivery::Waiting);
-        assert_eq!(storage.messages().unwrap(), [queued.clone()]);
+        assert_eq!(storage.messages().unwrap(), std::slice::from_ref(&queued));
         let parcel = storage.next_parcel(account.id).unwrap().unwrap();
         assert_eq!(
             (parcel.recipients, parcel.raw),

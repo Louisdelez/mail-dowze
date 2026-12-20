@@ -524,7 +524,7 @@ async fn un_message_part_arrive_et_se_range_une_seule_fois() {
     let mut app = App::new(&me);
     app.until_up_to_date();
     let question = app.messages.values().next().unwrap().clone();
-    assert_eq!(question.others, [paul.clone()]);
+    assert_eq!(question.others, std::slice::from_ref(&paul));
 
     let photo = vec![7_u8; 300_000];
     app.send(Command::Send(Outgoing {

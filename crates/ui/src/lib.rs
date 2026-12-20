@@ -9,6 +9,7 @@ mod format;
 mod icons;
 mod new_message;
 mod profile;
+mod recorder;
 mod sidebar;
 mod state;
 mod thread;

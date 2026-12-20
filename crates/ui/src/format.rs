@@ -122,8 +122,8 @@ pub fn kind_name(attachment: &Attachment) -> &str {
     }
 }
 
-/// Ligne d'aperçu sous le nom.
-pub fn preview(message: &Message) -> String {
+/// Ligne d'aperçu sous le nom. `author` : qui a écrit, dans un groupe.
+pub fn preview(message: &Message, author: Option<&str>) -> String {
     let body = message
         .subject
         .as_deref()
@@ -133,7 +133,10 @@ pub fn preview(message: &Message) -> String {
         .unwrap_or_default();
     match message.direction {
         Direction::Outgoing => format!("Toi : {body}"),
-        Direction::Incoming => body,
+        Direction::Incoming => match author {
+            Some(author) => format!("{author} : {body}"),
+            None => body,
+        },
     }
 }
 

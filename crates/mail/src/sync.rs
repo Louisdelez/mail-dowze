@@ -71,6 +71,8 @@ pub struct Follower {
     pub attempts: HashMap<(String, u32), u8>,
     /// Dossiers de la boîte au dernier passage.
     pub folders: Vec<Folder>,
+    /// Un déplacement a été demandé depuis le dernier passage.
+    pub moves_waiting: bool,
 }
 
 /// Ce qui reste à lire dans un dossier.
@@ -178,7 +180,7 @@ impl Follower {
             match state(&mut session, "INBOX").await {
                 Ok(now) if now != before => continue,
                 // Demandé pendant le passage : le suivant s'en charge.
-                _ if !lock(&self.storage).moves(self.account.id)?.is_empty() => continue,
+                _ if self.moves_waiting => continue,
                 Ok(_) | Err(Failure::Declined(_)) => {}
                 Err(failure) => return Err(failure),
             }
@@ -237,7 +239,10 @@ impl Follower {
             Job::Reads => self.announce_reads(session).await,
             Job::Sent => self.file_sent(session).await,
             // Fait au début du prochain passage, qui retrouve ensuite les messages déplacés.
-            Job::Moves => Ok(()),
+            Job::Moves => {
+                self.moves_waiting = true;
+                Ok(())
+            }
             Job::File {
                 message,
                 position,
@@ -275,6 +280,7 @@ impl Follower {
 
     /// Archive, jette ou remet à la réception ce que l'utilisateur a déplacé ici.
     async fn apply_moves(&mut self, session: &mut Mailbox, traits: &Traits) -> Result<(), Failure> {
+        self.moves_waiting = false;
         let waiting = lock(&self.storage).moves(self.account.id)?;
         if waiting.is_empty() {
             return Ok(());

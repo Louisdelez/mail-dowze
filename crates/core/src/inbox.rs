@@ -375,6 +375,12 @@ impl Inbox {
         message
     }
 
+    /// Conversation où se trouve ce message.
+    pub fn key_of(&self, id: u64) -> Option<ConversationKey> {
+        let (sender, _) = self.index.get(&id)?;
+        self.senders.get(sender).map(|bucket| bucket.key.clone())
+    }
+
     /// Modifie un message en place, sans le changer de conversation.
     pub fn update(&mut self, id: u64, change: impl FnOnce(&mut Message)) {
         let Some((sender, at)) = self.index.get(&id) else {

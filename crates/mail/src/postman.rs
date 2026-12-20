@@ -42,10 +42,7 @@ impl Postman {
                     None
                 }
             };
-            let wait = match &parcel {
-                None => None,
-                Some(parcel) => Some(parcel.due - Utc::now().timestamp()),
-            };
+            let wait = parcel.as_ref().map(|p| p.due - Utc::now().timestamp());
             match (parcel, wait) {
                 (Some(parcel), Some(..=0)) => {
                     if let Err(error) = self.deliver(parcel).await {
