@@ -165,6 +165,8 @@ pub struct Place {
     pub account: i64,
     pub folder: String,
     pub uid: u32,
+    /// Numérotation du dossier quand ce repère a été pris.
+    pub validity: u32,
 }
 
 /// Pièce jointe connue, avec son contenu s'il est déjà sur l'ordinateur.
@@ -469,6 +471,72 @@ impl Storage {
         Ok(ids)
     }
 
+    // Archives et corbeille
+
+    /// Retient un déplacement à faire dans la boîte. Un message qui n'est pas encore parti est
+    /// simplement effacé.
+    pub fn move_to(&mut self, ids: &[u64], destination: Destination) -> Result<()> {
+        let tx = self.db.transaction()?;
+        for id in ids {
+            let unsent = destination == Destination::Trash
+                && tx
+                    .prepare_cached(
+                        "DELETE FROM messages WHERE id = ?1 AND id IN
+                         (SELECT message FROM outbox WHERE stage IN (?2, ?3))",
+                    )?
+                    .execute(params![id, stage::WAITING, stage::FAILED])?
+                    > 0;
+            if !unsent {
+                tx.prepare_cached("UPDATE messages SET moving = ?2 WHERE id = ?1")?
+                    .execute(params![id, destination as u8])?;
+            }
+        }
+        tx.commit()
+    }
+
+    /// Déplacements que la boîte ne connaît pas encore, avec les endroits où sont ces messages.
+    pub fn moves(&self, account: i64) -> Result<Vec<(u64, Destination, Vec<Place>)>> {
+        let mut query = self.db.prepare_cached(
+            "SELECT id, moving FROM messages WHERE account = ?1 AND moving IS NOT NULL
+             AND id IN (SELECT message FROM places)",
+        )?;
+        let waiting: Vec<(u64, u8)> = query
+            .query_map([account], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<Result<_>>()?;
+        waiting
+            .into_iter()
+            .map(|(id, moving)| {
+                let destination = match moving {
+                    1 => Destination::Archive,
+                    2 => Destination::Trash,
+                    _ => Destination::Inbox,
+                };
+                let mut places = self.places(id)?;
+                places.retain(|p| p.account == account);
+                Ok((id, destination, places))
+            })
+            .collect()
+    }
+
+    /// Un message vient de quitter cet endroit du serveur.
+    pub fn left(&self, message: u64, place: &Place) -> Result<()> {
+        self.db.execute(
+            "DELETE FROM places WHERE message = ?1 AND uid = ?2 AND folder IN
+             (SELECT id FROM folders WHERE account = ?3 AND name = ?4)",
+            params![message, place.uid, place.account, place.folder],
+        )?;
+        Ok(())
+    }
+
+    /// Le déplacement est fait. Un message jeté reste caché jusqu'à ce qu'il soit oublié.
+    pub fn moved(&self, message: u64) -> Result<()> {
+        self.db.execute(
+            "UPDATE messages SET moving = NULL WHERE id = ?1 AND moving <> ?2",
+            params![message, Destination::Trash as u8],
+        )?;
+        Ok(())
+    }
+
     // Envoi
 
     /// Met un message en attente de départ.
@@ -693,7 +761,8 @@ impl Storage {
     /// Tous les endroits où se trouve un message sur le serveur.
     pub fn places(&self, message: u64) -> Result<Vec<Place>> {
         let mut query = self.db.prepare_cached(
-            "SELECT account, name, uid FROM places JOIN folders ON id = folder WHERE message = ?1",
+            "SELECT account, name, uid, validity FROM places
+             JOIN folders ON id = folder WHERE message = ?1",
         )?;
         query
             .query_map([message], |r| {
@@ -701,6 +770,7 @@ impl Storage {
                     account: r.get(0)?,
                     folder: r.get(1)?,
                     uid: r.get(2)?,
+                    validity: r.get(3)?,
                 })
             })?
             .collect()
@@ -735,7 +805,7 @@ impl Storage {
 }
 
 /// Où l'utilisateur envoie un message rangé ailleurs.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Destination {
     Archive = 1,
     Trash = 2,
@@ -1203,6 +1273,39 @@ mod tests {
         );
         assert!(storage.retry(second.id, 20).unwrap());
         assert!(storage.next_parcel(account.id).unwrap().is_some());
+    }
+
+    #[test]
+    fn un_message_jete_disparait_avant_meme_de_le_dire_au_serveur() {
+        let folder = Folder::new("corbeille");
+        let (mut storage, account, inbox) = opened(&folder);
+        let stored = storage
+            .store(account.id, inbox, vec![arrival(1, "a"), arrival(2, "b")])
+            .unwrap();
+        let waiting = storage
+            .queue(account.id, outgoing("c"), &[], b"c", 9)
+            .unwrap();
+        let (a, b) = (stored[0].id, stored[1].id);
+        storage
+            .move_to(&[a, waiting.id], Destination::Trash)
+            .unwrap();
+        storage.move_to(&[b], Destination::Archive).unwrap();
+        assert!(storage.next_parcel(account.id).unwrap().is_none());
+        let left: Vec<u64> = storage.messages().unwrap().iter().map(|m| m.id).collect();
+        assert_eq!(left, [b]);
+        let moves = storage.moves(account.id).unwrap();
+        assert_eq!((moves.len(), moves[0].1), (2, Destination::Trash));
+        for (id, _, places) in moves {
+            storage.left(id, &places[0]).unwrap();
+            storage.moved(id).unwrap();
+        }
+        assert!(storage.moves(account.id).unwrap().is_empty());
+        let archive = storage.folder(account.id, "Archive", 1).unwrap();
+        storage
+            .store(account.id, archive, vec![arrival(7, "b")])
+            .unwrap();
+        assert_eq!(storage.sweep(account.id, 0).unwrap(), [a]);
+        assert_eq!(storage.messages().unwrap().len(), 1);
     }
 
     #[test]

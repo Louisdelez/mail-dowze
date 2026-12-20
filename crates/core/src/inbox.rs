@@ -58,6 +58,9 @@ pub struct Preferences {
     #[serde(default)]
     groups: BTreeSet<BTreeSet<Address>>,
     next_contact: u32,
+    /// Conversations rangées à part. Un nouveau message ne les en sort pas.
+    #[serde(default)]
+    archived: BTreeSet<ConversationKey>,
     /// Boîte affichée. `None` : toutes ensemble.
     #[serde(default)]
     shown: Option<Address>,
@@ -116,6 +119,7 @@ pub struct ConversationView {
     pub unread: usize,
     /// Ni accepté, ni déjà contacté : on propose de l'ajouter ou de le bloquer.
     pub is_unknown: bool,
+    pub is_archived: bool,
     /// Adresses auxquelles partira la réponse. Vide : l'expéditeur n'en accepte pas.
     pub recipients: Vec<Address>,
 }
@@ -461,6 +465,44 @@ impl Inbox {
         self.preferences
             .decisions
             .insert(key.clone(), Decision::Blocked);
+    }
+
+    /// Range la conversation à part, ou l'en sort. Renvoie tous ses messages.
+    pub fn archive(&mut self, key: &ConversationKey, archived: bool) -> Vec<u64> {
+        if archived {
+            self.preferences.archived.insert(key.clone());
+            self.held = None;
+        } else {
+            self.preferences.archived.remove(key);
+        }
+        self.ids(key)
+    }
+
+    /// Efface la conversation dans la boîte affichée. Renvoie les messages retirés.
+    ///
+    /// Les contacts et les décisions restent : un prochain message arrivera au même endroit.
+    pub fn clear(&mut self, key: &ConversationKey) -> Vec<u64> {
+        let ids = self.ids(key);
+        for id in &ids {
+            self.remove(*id);
+        }
+        self.held = None;
+        let started = self.preferences.started.clone();
+        self.preferences.started = started
+            .into_iter()
+            .filter(|a| self.key_for(a) != *key)
+            .collect();
+        if let ConversationKey::Group(members) = key {
+            self.preferences.groups.remove(members);
+        }
+        ids
+    }
+
+    fn ids(&self, key: &ConversationKey) -> Vec<u64> {
+        self.buckets(key)
+            .flat_map(|b| &b.messages)
+            .map(|m| m.id)
+            .collect()
     }
 
     /// Marque la conversation comme lue et renvoie les messages qui ne l'étaient pas.
@@ -876,6 +918,7 @@ impl Inbox {
             unread: shown().map(|b| b.unread).sum(),
             is_unknown: !(trusted || (familiar && !unproven)),
             recipients,
+            is_archived: self.preferences.archived.contains(&key),
             key,
         }
     }
@@ -1327,6 +1370,23 @@ mod tests {
         assert!(i.conversation(&group).is_some());
         i.block(&alone);
         assert!(i.conversation(&group).is_none());
+    }
+
+    #[test]
+    fn archiver_range_a_part_et_effacer_garde_le_contact() {
+        let mut i = inbox();
+        let key = i.add(mail("marie@proton.me", 1));
+        i.accept(&key);
+        assert_eq!(i.archive(&key, true), [1]);
+        i.add(mail("marie@proton.me", 2));
+        assert!(i.conversation(&key).unwrap().is_archived);
+        assert_eq!(i.archive(&key, false), [1, 2]);
+        assert!(!i.conversation(&key).unwrap().is_archived);
+
+        assert_eq!(i.clear(&key), [1, 2]);
+        assert!(i.views().is_empty());
+        i.add(mail("marie@proton.me", 3));
+        assert!(!i.conversation(&key).unwrap().is_unknown);
     }
 
     #[test]

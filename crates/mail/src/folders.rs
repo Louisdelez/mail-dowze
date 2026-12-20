@@ -8,6 +8,7 @@ pub enum Role {
     /// Dossier qui contient déjà tous les autres (Gmail).
     All,
     Sent,
+    Archive,
     Other,
     Junk,
     Trash,
@@ -48,6 +49,8 @@ fn guess(name: &str, delimiter: Option<&str>) -> Role {
         Role::Drafts
     } else if is(&["junk", "spam", "pourriel", "ind&aok-sirable"]) {
         Role::Junk
+    } else if leaf.starts_with("archiv") {
+        Role::Archive
     } else if is(&["sent", "envoy", "gesendet", "inviat"]) {
         Role::Sent
     } else {
@@ -65,7 +68,7 @@ pub fn describe(
         match attribute {
             NameAttribute::NoSelect => return None,
             NameAttribute::All => role = Role::All,
-            NameAttribute::Archive => role = Role::Other,
+            NameAttribute::Archive => role = Role::Archive,
             NameAttribute::Drafts => role = Role::Drafts,
             NameAttribute::Junk => role = Role::Junk,
             NameAttribute::Sent => role = Role::Sent,
@@ -80,6 +83,18 @@ pub fn describe(
         name: name.to_owned(),
         role,
     })
+}
+
+/// Nom d'un dossier qui tient ce rôle, ou celui à créer : certains serveurs rangent tout sous
+/// « INBOX. ».
+pub fn named(folders: &[Folder], role: Role, usual: &str) -> (String, bool) {
+    if let Some(folder) = folders.iter().find(|f| f.role == role) {
+        return (folder.name.clone(), true);
+    }
+    let mut others = folders.iter().filter(|f| f.role != Role::Inbox).peekable();
+    let is_nested = others.peek().is_some() && others.all(|f| f.name.starts_with("INBOX."));
+    let prefix = if is_nested { "INBOX." } else { "" };
+    (format!("{prefix}{usual}"), false)
 }
 
 /// Dossiers à synchroniser, la boîte de réception en premier et les spams en dernier.

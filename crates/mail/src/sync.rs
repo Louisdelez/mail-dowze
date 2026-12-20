@@ -9,7 +9,7 @@ use async_imap::types::{Capability, Fetch, Flag};
 use chrono::Utc;
 use futures::{StreamExt, TryStreamExt};
 use maildowze_core::{Address, Event, MediaKind, Password, Server, Status};
-use maildowze_storage::{Account, Arrival, KnownFile, Storage};
+use maildowze_storage::{Account, Arrival, Destination, KnownFile, Place, Storage};
 use maildowze_trust::{Checker, Verdict};
 use tokio::sync::mpsc::UnboundedReceiver;
 
@@ -43,6 +43,8 @@ pub fn lock(storage: &Shared) -> MutexGuard<'_, Storage> {
 pub enum Job {
     /// Des lectures attendent d'être annoncées au serveur.
     Reads,
+    /// Des messages changent de dossier.
+    Moves,
     /// Des messages viennent de partir : leur copie va dans les messages envoyés.
     Sent,
     File {
@@ -86,6 +88,9 @@ struct Work {
 struct Traits {
     gmail: bool,
     idle: bool,
+    moves: bool,
+    /// Le serveur sait effacer un mail précis.
+    precise: bool,
 }
 
 impl Follower {
@@ -156,11 +161,14 @@ impl Follower {
             Traits {
                 gmail: has("X-GM-EXT-1"),
                 idle: has("IDLE"),
+                moves: has("MOVE"),
+                precise: has("UIDPLUS"),
             }
         };
         let mut snapshots = HashMap::new();
         loop {
             self.serve(&mut session).await?;
+            self.apply_moves(&mut session, &traits).await?;
             let before = state(&mut session, "INBOX").await?;
             self.pass(&mut session, &traits, &mut snapshots).await?;
             self.say(Status::UpToDate);
@@ -169,6 +177,8 @@ impl Follower {
             within(30, session.examine("INBOX")).await?;
             match state(&mut session, "INBOX").await {
                 Ok(now) if now != before => continue,
+                // Demandé pendant le passage : le suivant s'en charge.
+                _ if !lock(&self.storage).moves(self.account.id)?.is_empty() => continue,
                 Ok(_) | Err(Failure::Declined(_)) => {}
                 Err(failure) => return Err(failure),
             }
@@ -226,6 +236,8 @@ impl Follower {
         match job {
             Job::Reads => self.announce_reads(session).await,
             Job::Sent => self.file_sent(session).await,
+            // Fait au début du prochain passage, qui retrouve ensuite les messages déplacés.
+            Job::Moves => Ok(()),
             Job::File {
                 message,
                 position,
@@ -244,20 +256,102 @@ impl Follower {
         if !is_automatic && self.folders.is_empty() {
             self.folders = self.list(session).await?;
         }
-        let sent = self.folders.iter().find(|f| f.role == Role::Sent);
-        let folder = sent.map_or("Sent", |f| f.name.as_str());
-        if !is_automatic && sent.is_none() {
-            within(30, session.create(folder)).await?;
+        let (folder, exists) = folders::named(&self.folders, Role::Sent, "Sent");
+        if !is_automatic && !exists {
+            within(30, session.create(&folder)).await?;
         }
         for (message, mail_id, raw) in waiting {
             if !is_automatic {
-                within(30, session.examine(folder)).await?;
+                within(30, session.examine(&folder)).await?;
                 let query = format!("HEADER Message-ID \"{mail_id}\"");
                 if within(60, session.uid_search(query)).await?.is_empty() {
-                    within(600, session.append(folder, Some("(\\Seen)"), None, raw)).await?;
+                    within(600, session.append(&folder, Some("(\\Seen)"), None, raw)).await?;
                 }
             }
             lock(&self.storage).filed(message, Utc::now().timestamp())?;
+        }
+        Ok(())
+    }
+
+    /// Archive, jette ou remet à la réception ce que l'utilisateur a déplacé ici.
+    async fn apply_moves(&mut self, session: &mut Mailbox, traits: &Traits) -> Result<(), Failure> {
+        let waiting = lock(&self.storage).moves(self.account.id)?;
+        if waiting.is_empty() {
+            return Ok(());
+        }
+        self.folders = self.list(session).await?;
+        let archives = folders::named(&self.folders, Role::Archive, "Archive");
+        let trash = folders::named(&self.folders, Role::Trash, "Trash");
+
+        // Regroupés par dossier de départ et destination : une seule demande pour beaucoup de mails.
+        let mut groups: HashMap<(String, u32, Destination), Vec<(u64, Place)>> = HashMap::new();
+        for (message, destination, places) in &waiting {
+            for place in places {
+                let is_concerned = match destination {
+                    Destination::Trash => place.folder != trash.0,
+                    Destination::Archive => traits.gmail || place.folder == "INBOX",
+                    Destination::Inbox => traits.gmail || place.folder == archives.0,
+                };
+                if is_concerned {
+                    let key = (place.folder.clone(), place.validity, *destination);
+                    groups
+                        .entry(key)
+                        .or_default()
+                        .push((*message, place.clone()));
+                }
+            }
+        }
+        for ((folder, validity, destination), members) in groups {
+            match within(30, session.select(&folder)).await {
+                // Une autre numérotation : ces repères désignent peut-être d'autres mails.
+                Ok(opened) if opened.uid_validity.unwrap_or(0) != validity => continue,
+                Ok(_) => {}
+                Err(Failure::Declined(_)) => continue,
+                Err(failure) => return Err(failure),
+            }
+            for chunk in members.chunks(200) {
+                let uids = set(chunk.iter().map(|(_, place)| place.uid));
+                // Chez Gmail, la réception n'est qu'une étiquette.
+                let label = match destination {
+                    Destination::Archive => Some("-X-GM-LABELS (\\Inbox)"),
+                    Destination::Inbox => Some("+X-GM-LABELS (\\Inbox)"),
+                    Destination::Trash => None,
+                };
+                if let Some(label) = label.filter(|_| traits.gmail) {
+                    store(session, &uids, label).await?;
+                    continue;
+                }
+                let target = match destination {
+                    Destination::Archive => &archives,
+                    Destination::Trash => &trash,
+                    Destination::Inbox => &("INBOX".to_owned(), true),
+                };
+                if !target.1 {
+                    // Déjà créé par un lot précédent : sans importance.
+                    let _ = within(30, session.create(&target.0)).await;
+                }
+                if traits.moves {
+                    within(120, session.uid_mv(&uids, &target.0)).await?;
+                } else {
+                    within(120, session.uid_copy(&uids, &target.0)).await?;
+                    store(session, &uids, "+FLAGS.SILENT (\\Deleted)").await?;
+                    if traits.precise {
+                        within(60, async {
+                            let gone = session.uid_expunge(&uids).await?;
+                            gone.try_collect::<Vec<_>>().await
+                        })
+                        .await?;
+                    }
+                }
+                let storage = lock(&self.storage);
+                for (message, place) in chunk {
+                    storage.left(*message, place)?;
+                }
+            }
+        }
+        let storage = lock(&self.storage);
+        for (message, ..) in waiting {
+            storage.moved(message)?;
         }
         Ok(())
     }
@@ -274,13 +368,7 @@ impl Follower {
             }
             for chunk in entries.chunks(200) {
                 let uids = set(chunk.iter().map(|(uid, _)| *uid));
-                within(60, async {
-                    let updates = session.uid_store(&uids, "+FLAGS.SILENT (\\Seen)").await?;
-                    let mut updates = std::pin::pin!(updates);
-                    while updates.try_next().await?.is_some() {}
-                    Ok::<_, async_imap::error::Error>(())
-                })
-                .await?;
+                store(session, &uids, "+FLAGS.SILENT (\\Seen)").await?;
             }
             let ids: Vec<u64> = entries.iter().map(|(_, id)| *id).collect();
             lock(&self.storage).reads_sent(&ids)?;
@@ -386,7 +474,7 @@ impl Follower {
             return Ok(None);
         }
         let opened = within(60, session.examine(&folder.name)).await?;
-        let on_server = within(120, session.uid_search("ALL")).await?;
+        let on_server = within(120, session.uid_search("UNDELETED")).await?;
         let unseen = within(120, session.uid_search("UNSEEN")).await?;
 
         let (id, known) = {
@@ -705,6 +793,15 @@ async fn fetch(session: &mut Mailbox, uids: &str, query: &str) -> Result<Vec<Fet
         session.uid_fetch(uids, query).await?.try_collect().await
     })
     .await
+}
+
+async fn store(session: &mut Mailbox, uids: &str, change: &str) -> Result<(), Failure> {
+    within(60, async {
+        let updates = session.uid_store(uids, change).await?;
+        updates.try_collect::<Vec<_>>().await
+    })
+    .await?;
+    Ok(())
 }
 
 async fn sizes(session: &mut Mailbox, uids: &[u32]) -> Result<HashMap<u32, u32>, Failure> {

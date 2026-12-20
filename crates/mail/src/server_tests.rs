@@ -667,3 +667,56 @@ async fn un_envoi_impossible_le_dit_et_se_reprend() {
     app.until("repris", |_, e| matches!(e, Event::Returned { .. }));
     app.close(false);
 }
+
+#[tokio::test]
+#[ignore = "demande un serveur local"]
+async fn archiver_et_jeter_se_voient_dans_la_boite() {
+    let address = new_address("rangement");
+    let connector = Connector::new(authorities());
+    let client = connector.open(&server()).await.unwrap();
+    // Aucun dossier d'archives ni de corbeille au départ : l'app les crée.
+    let mut box_ = connector
+        .sign_in(client, &address.to_string(), &password())
+        .await
+        .unwrap();
+    for n in 0..4 {
+        box_.append("INBOX", None, Some(OLD), mail("marie@exemple.test", n))
+            .await
+            .unwrap();
+    }
+    let mut app = App::new(&address);
+    app.until_up_to_date();
+    let id = |app: &App, n: u32| {
+        let start = format!("Message {n} ");
+        let mut found = app.messages.values().filter(|m| m.text.starts_with(&start));
+        found.next().unwrap().id
+    };
+    let (archived, deleted) = (id(&app, 0), id(&app, 1));
+    app.send(Command::Archive(vec![archived], true));
+    app.send(Command::Delete(vec![deleted]));
+    app.until("suppression", |a, _| a.messages.len() == 3);
+
+    let count = async |box_: &mut Mailbox, folder: &str| {
+        box_.examine(folder).await.map_or(0, |folder| folder.exists)
+    };
+    let end = Instant::now() + Duration::from_secs(15);
+    while count(&mut box_, "Archive").await != 1
+        || count(&mut box_, "Trash").await != 1
+        || count(&mut box_, "INBOX").await != 2
+    {
+        assert!(Instant::now() < end, "déplacement jamais fait");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    app.until_up_to_date();
+    assert!(app.messages.contains_key(&archived) && app.messages.len() == 3);
+
+    app.send(Command::Archive(vec![archived], false));
+    let end = Instant::now() + Duration::from_secs(15);
+    while count(&mut box_, "INBOX").await != 3 {
+        assert!(Instant::now() < end, "retour jamais fait");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    app.until_up_to_date();
+    assert!(app.messages.contains_key(&archived) && app.messages.len() == 3);
+    app.close(false);
+}

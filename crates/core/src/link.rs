@@ -138,6 +138,10 @@ pub enum Command {
     /// Reprend un message qui n'est pas encore parti.
     Cancel(u64),
     MarkRead(Vec<u64>),
+    /// Range ces messages dans les archives de la boîte, ou les remet à la réception.
+    Archive(Vec<u64>, bool),
+    /// Met ces messages à la corbeille de la boîte.
+    Delete(Vec<u64>),
     Save(Preferences),
     /// Récupère une pièce jointe pour l'afficher dans la conversation.
     Load {

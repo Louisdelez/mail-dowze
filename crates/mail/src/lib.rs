@@ -23,7 +23,7 @@ use futures::future::join_all;
 use maildowze_core::{
     Address, Command, ConnectError, Delivery, Event, OutgoingFile, Password, Server, UNDO_SECONDS,
 };
-use maildowze_storage::{Account, Storage};
+use maildowze_storage::{Account, Destination, Storage};
 use maildowze_trust::Checker;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::task::{AbortHandle, JoinSet};
@@ -313,9 +313,25 @@ impl Engine {
             }
             Command::MarkRead(ids) => {
                 lock(&self.storage).mark_read(&ids).map_err(text)?;
-                for link in self.links.values() {
-                    let _ = link.jobs.send(Job::Reads);
-                }
+                self.tell(|| Job::Reads);
+            }
+            Command::Archive(ids, archived) => {
+                let destination = if archived {
+                    Destination::Archive
+                } else {
+                    Destination::Inbox
+                };
+                lock(&self.storage)
+                    .move_to(&ids, destination)
+                    .map_err(text)?;
+                self.tell(|| Job::Moves);
+            }
+            Command::Delete(ids) => {
+                lock(&self.storage)
+                    .move_to(&ids, Destination::Trash)
+                    .map_err(text)?;
+                (self.emit)(Event::Removed(ids));
+                self.tell(|| Job::Moves);
             }
             Command::SetSender(address, sender) => {
                 let account = self.account(&address)?;
@@ -401,6 +417,13 @@ impl Engine {
             .into_iter()
             .find(|a| a.address == *address)
             .ok_or_else(|| "Cette boîte n'est plus connectée.".into())
+    }
+
+    /// Prévient toutes les boîtes : chacune ne s'occupe que de ses messages.
+    fn tell(&self, job: impl Fn() -> Job) {
+        for link in self.links.values() {
+            let _ = link.jobs.send(job());
+        }
     }
 
     fn wake(&self, account: i64) {
