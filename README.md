@@ -1,0 +1,59 @@
+# Mail Dowze
+
+**Tes mails, comme une messagerie.** Mail Dowze se connecte à tes boîtes mail et les affiche comme WhatsApp, Signal ou iMessage : une personne, une conversation.
+
+[Read this in English](README.en.md) · [Plan du projet](docs/PLAN.md) · [Architecture](docs/ARCHITECTURE.md) · [Développer](docs/DEVELOPPEMENT.md)
+
+> [!WARNING]
+> Projet en cours de construction, pas encore prêt pour un usage quotidien. Aujourd'hui, l'app **lit** les mails mais ne les **envoie pas encore**. Il n'y a pas d'installateur : il faut compiler le code.
+
+## L'idée
+
+- **Une conversation par personne ou par entreprise**, même avec plusieurs adresses.
+- **Des bulles de texte et des pièces jointes**, sans la mise en page des mails.
+- **Aucun dossier spam.** Les inconnus arrivent dans « Demandes », où tu les ajoutes ou les bloques.
+- **L'app avertit, tu décides.** Un expéditeur dont l'identité n'est pas prouvée est signalé et gardé à part.
+- **Tes mails restent chez toi.** L'app parle directement à ta boîte, sans serveur intermédiaire.
+
+## Ce qui marche
+
+| | État |
+|---|---|
+| Lecture de tout l'historique et des nouveaux mails en direct | ✅ |
+| Mails des spams du fournisseur, triés dans « Demandes » | ✅ |
+| « Lu » synchronisé dans les deux sens | ✅ |
+| Contacts à plusieurs adresses, regroupement par entreprise | ✅ |
+| Contrôle de l'expéditeur (SPF, DKIM, DMARC), blocage, confiance | ✅ |
+| Plusieurs boîtes, ensemble ou séparément | ✅ |
+| Base locale chiffrée, mots de passe dans le trousseau du système | ✅ |
+| Envoi de mails | 🚧 |
+| Connexion à Outlook et Microsoft 365 | 🚧 |
+| Notifications, installateurs, mises à jour | 🚧 |
+| Badge bleu des entreprises vérifiées | 🚧 |
+| Accès depuis un téléphone | 🚧 |
+
+La synchronisation est testée sur un serveur mail local. Les grands services (Gmail, iCloud, Yahoo, Infomaniak, GMX, Bluewin, Proton par Bridge) sont prévus dans l'app, mais leur test complet reste à faire.
+
+## Essayer
+
+Il faut [Rust](https://rustup.rs) stable. Sur Mac :
+
+```bash
+scripts/app-mac.sh --release
+```
+
+```bash
+open "target/release/Mail Dowze.app"
+```
+
+Le bouton **Essayer avec de faux messages** montre l'app sans connecter de boîte. Pour Linux, Windows et les tests, voir [Développer](docs/DEVELOPPEMENT.md).
+
+Gmail, iCloud et Yahoo demandent un mot de passe d'application. L'app indique où le créer.
+
+## Participer
+
+Les idées, rapports de bug et corrections sont bienvenus : [CONTRIBUTING.md](CONTRIBUTING.md). Pour une faille de sécurité, suis plutôt [SECURITY.md](SECURITY.md).
+
+## Licence
+
+[MIT](LICENSE). Les noms et logos des services mail appartiennent à leurs propriétaires ; Mail Dowze n'est affilié à aucun d'eux.

@@ -1,0 +1,15 @@
+[package]
+name = "maildowze-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+base64 = "0.22"
+chrono.workspace = true
+futures-channel = "0.3"
+futures-util = "0.3"
+dioxus = { workspace = true, features = ["lib"] }
+maildowze-core.workspace = true
