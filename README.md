@@ -5,7 +5,7 @@
 [Read this in English](README.en.md) · [Plan du projet](docs/PLAN.md) · [Architecture](docs/ARCHITECTURE.md) · [Développer](docs/DEVELOPPEMENT.md)
 
 > [!WARNING]
-> Projet en cours de construction, pas encore prêt pour un usage quotidien. L'app lit et envoie les mails, mais elle n'a encore été essayée qu'avec des boîtes de test. Il n'y a pas d'installateur : il faut compiler le code.
+> Projet en cours de construction, pas encore prêt pour un usage quotidien. L'app lit et envoie les mails, mais elle n'a encore été essayée qu'avec des boîtes de test. Les installateurs ne sont pas encore signés : macOS et Windows avertissent à la première ouverture ([docs/INSTALLER.md](docs/INSTALLER.md)).
 
 ## L'idée
 
@@ -35,7 +35,7 @@
 | Notifications, réception fenêtre fermée, une seule app ouverte | ✅ |
 | Ouverture au démarrage de l'ordinateur (option, désactivée au départ) | ✅ |
 | Annonce des nouvelles versions | ✅ |
-| Installateurs Mac, Windows et Linux | 🚧 |
+| Installateurs Mac, Windows et Linux ([docs/INSTALLER.md](docs/INSTALLER.md)) | ✅ non signés |
 | Badge bleu : 116 entreprises dans une liste signée ([docs/BADGE.md](docs/BADGE.md)) | ✅ |
 | Accès depuis le téléphone, servi par l'ordinateur ([docs/TELEPHONE.md](docs/TELEPHONE.md)) | ✅ texte seulement |
 

@@ -22,3 +22,29 @@ auto-launch = "0.6.1"
 notify-rust = "4.19.0"
 futures-util = "0.3.34"
 maildowze-bridge.workspace = true
+
+# Paquets d'installation : `cargo packager --release` depuis ce dossier (voir docs/INSTALLER.md).
+[package.metadata.packager]
+product-name = "Mail Dowze"
+identifier = "ch.dowze.mail"
+category = "Productivity"
+description = "Tes mails, comme une messagerie."
+homepage = "https://github.com/Louisdelez/mail-dowze"
+authors = ["Louis Delez"]
+publisher = "Mail Dowze"
+copyright = "© 2026 Les contributeurs de Mail Dowze, licence MIT"
+before-packaging-command = "cargo build -p maildowze-desktop --release"
+out-dir = "../../target/paquets"
+binaries = [{ path = "mail-dowze", main = true }]
+icons = ["icones/32.png", "icones/128.png", "icones/256.png", "icones/512.png"]
+
+[package.metadata.packager.macos]
+minimum-system-version = "11.0"
+info-plist-path = "Info.plist"
+
+[package.metadata.packager.deb]
+depends = ["libwebkit2gtk-4.1-0", "libgtk-3-0", "libxdo3", "libayatana-appindicator3-1"]
+
+[package.metadata.packager.nsis]
+installer-mode = "currentUser"
+languages = ["French", "English"]

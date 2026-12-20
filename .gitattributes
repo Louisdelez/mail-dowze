@@ -1,0 +1,4 @@
+# Fichiers signés : leurs octets ne doivent jamais changer, même sous Windows.
+crates/core/data/marques.json -text
+crates/core/data/marques.sig -text
+crates/core/data/marques.cle -text

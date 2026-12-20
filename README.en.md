@@ -5,7 +5,7 @@
 [Lire en français](README.md) · [Project plan](docs/PLAN.md) · [Architecture](docs/ARCHITECTURE.md) · [Development](docs/DEVELOPPEMENT.md) (these documents and the app are in French)
 
 > [!WARNING]
-> Work in progress, not ready for daily use. The app reads and sends mail, but it has only been tried with test mailboxes so far. There is no installer: you need to build it from source.
+> Work in progress, not ready for daily use. The app reads and sends mail, but it has only been tried with test mailboxes so far. Installers are not signed yet: macOS and Windows show a warning the first time you open the app.
 
 ## The idea
 
@@ -35,7 +35,7 @@
 | Notifications, receiving with the window closed, single instance | ✅ |
 | Open at login (option, off by default) | ✅ |
 | New version notice | ✅ |
-| Installers for Mac, Windows and Linux | 🚧 |
+| Installers for Mac, Windows and Linux ([docs/INSTALLER.md](docs/INSTALLER.md), in French) | ✅ unsigned |
 | Blue badge: 116 companies in a signed list ([docs/BADGE.md](docs/BADGE.md)) | ✅ |
 | Phone access, served by the computer ([docs/TELEPHONE.md](docs/TELEPHONE.md)) | ✅ text only |
 

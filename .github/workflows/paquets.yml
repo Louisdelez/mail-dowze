@@ -1,0 +1,74 @@
+name: Paquets
+
+# Fabrique les installateurs sur les trois systèmes.
+# - Lancé à la main (onglet Actions) : les paquets restent en pièces jointes de l'exécution.
+# - Sur une étiquette vX.Y.Z : ils sont joints à un brouillon de version, à relire puis publier.
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  AWS_LC_SYS_PREBUILT_NASM: 1
+
+jobs:
+  paquets:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            nom: mac
+          - os: windows-latest
+            nom: windows
+          # La plus ancienne Ubuntu suivie : le paquet marche aussi sur les plus récentes.
+          - os: ubuntu-22.04
+            nom: linux
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Outils Linux
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev
+      - name: Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: paquets
+      - name: Outil de paquets
+        run: cargo install cargo-packager --locked --version 0.11.8
+      - name: Paquets
+        shell: bash
+        run: scripts/paquets.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mail-dowze-${{ matrix.nom }}
+          path: |
+            target/paquets/*.dmg
+            target/paquets/*.deb
+            target/paquets/*.exe
+          if-no-files-found: error
+
+  brouillon:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: paquets
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: paquets
+          merge-multiple: true
+      - name: Brouillon de version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" paquets/* --repo "$GITHUB_REPOSITORY" --draft --title "Mail Dowze $GITHUB_REF_NAME" --notes "Paquets non signés : voir docs/INSTALLER.md."
