@@ -32,6 +32,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <key>CFBundleDevelopmentRegion</key><string>fr</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSMicrophoneUsageDescription</key><string>Pour enregistrer tes messages vocaux.</string>
+<key>NSLocalNetworkUsageDescription</key><string>Pour que ton téléphone ouvre Mail Dowze par cet ordinateur.</string>
 </dict></plist>
 PLIST
 echo "$app"
