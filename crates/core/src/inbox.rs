@@ -251,6 +251,16 @@ impl Inbox {
         &self.preferences
     }
 
+    /// Nouvelle liste des entreprises vérifiées.
+    pub fn set_directory(&mut self, directory: Directory) {
+        self.directory = directory;
+        self.regroup();
+    }
+
+    pub fn directory(&self) -> &Directory {
+        &self.directory
+    }
+
     pub fn settings_mut(&mut self) -> &mut Settings {
         &mut self.preferences.settings
     }

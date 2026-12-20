@@ -24,8 +24,8 @@ use chrono::Utc;
 use futures::future::join_all;
 use maildowze_core::provider::PROVIDERS;
 use maildowze_core::{
-    Address, Command, ConnectError, Delivery, Event, OAuth, OutgoingFile, Password, Provider,
-    Server, UNDO_SECONDS,
+    Address, Command, ConnectError, Delivery, Directory, Event, OAuth, OutgoingFile, Password,
+    Provider, Server, UNDO_SECONDS,
 };
 use maildowze_storage::{Account, Destination, Storage};
 use maildowze_trust::Checker;
@@ -98,6 +98,9 @@ struct Engine {
     tasks: JoinSet<()>,
     /// Connexion en cours dans le navigateur.
     authorizing: Option<AbortHandle>,
+    /// Numéro de la liste des entreprises vérifiées en place.
+    brands: u32,
+    data: PathBuf,
 }
 
 /// Ce qui tourne pour une boîte : la synchronisation et l'envoi.
@@ -150,6 +153,16 @@ async fn run(
         preferences,
         messages,
     });
+    // Liste des entreprises reçue lors d'un lancement précédent, si elle est plus récente.
+    let mut brands = Directory::builtin().version;
+    let read = |name: &str| std::fs::read_to_string(config.data.join(name));
+    if let (Ok(base), Ok(signature)) = (read("marques.json"), read("marques.sig"))
+        && let Ok(saved) = Directory::signed(&base, &signature)
+        && saved.version > brands
+    {
+        brands = saved.version;
+        emit(Event::Directory(saved));
+    }
 
     let mut engine = Engine {
         storage: Arc::new(Mutex::new(storage)),
@@ -160,6 +173,8 @@ async fn run(
         emit,
         links: HashMap::new(),
         authorizing: None,
+        brands,
+        data: config.data.clone(),
         tasks: JoinSet::new(),
     };
     for account in accounts {
@@ -374,10 +389,18 @@ impl Engine {
             }
             Command::CheckUpdate => {
                 let (connector, emit) = (self.connector.clone(), self.emit.clone());
+                let (known, saved) = (self.brands, self.data.clone());
                 self.tasks.spawn(async move {
                     // Sans réseau, on demandera plus tard : rien à signaler.
                     if let Ok(Some((version, page))) = web::newer_version(&connector).await {
                         emit(Event::Update { version, page });
+                    }
+                    if let Ok(Some((directory, base, signature))) =
+                        web::newer_brands(&connector, known).await
+                    {
+                        let _ = std::fs::write(saved.join("marques.json"), base);
+                        let _ = std::fs::write(saved.join("marques.sig"), signature);
+                        emit(Event::Directory(directory));
                     }
                 });
             }

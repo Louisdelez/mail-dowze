@@ -1,0 +1,1362 @@
+{
+ "version": 1,
+ "verified_on": "20.12.2026",
+ "brands": [
+  {
+   "id": "google",
+   "name": "Google",
+   "domains": [
+    {
+     "domain": "google.com",
+     "automated_only": false
+    },
+    {
+     "domain": "youtube.com",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "apple",
+   "name": "Apple",
+   "domains": [
+    {
+     "domain": "apple.com",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "microsoft",
+   "name": "Microsoft",
+   "domains": [
+    {
+     "domain": "microsoft.com",
+     "automated_only": false
+    },
+    {
+     "domain": "xbox.com",
+     "automated_only": false
+    },
+    {
+     "domain": "skype.com",
+     "automated_only": false
+    },
+    {
+     "domain": "microsoftonline.com",
+     "automated_only": true
+    }
+   ]
+  },
+  {
+   "id": "facebook",
+   "name": "Facebook",
+   "domains": [
+    {
+     "domain": "facebook.com",
+     "automated_only": false
+    },
+    {
+     "domain": "meta.com",
+     "automated_only": false
+    },
+    {
+     "domain": "facebookmail.com",
+     "automated_only": true
+    }
+   ]
+  },
+  {
+   "id": "instagram",
+   "name": "Instagram",
+   "domains": [
+    {
+     "domain": "instagram.com",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "whatsapp",
+   "name": "WhatsApp",
+   "domains": [
+    {
+     "domain": "whatsapp.com",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "amazon",
+   "name": "Amazon",
+   "domains": [
+    {
+     "domain": "amazon.com",
+     "automated_only": false
+    },
+    {
+     "domain": "amazon.fr",
+     "automated_only": false
+    },
+    {
+     "domain": "amazon.de",
+     "automated_only": false
+    },
+    {
+     "domain": "amazon.it",
+     "automated_only": false
+    },
+    {
+     "domain": "amazon.co.uk",
+     "automated_only": false
+    },
+    {
+     "domain": "amazon.es",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "paypal",
+   "name": "PayPal",
+   "domains": [
+    {
+     "domain": "paypal.com",
+     "automated_only": false
+    },
+    {
+     "domain": "paypal.fr",
+     "automated_only": false
+    },
+    {
+     "domain": "paypal.ch",
+     "automated_only": false
+    },
+    {
+     "domain": "paypal.de",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "netflix",
+   "name": "Netflix",
+   "domains": [
+    {
+     "domain": "netflix.com",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "spotify",
+   "name": "Spotify",
+   "domains": [
+    {
+     "domain": "spotify.com",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "linkedin",
+   "name": "LinkedIn",
+   "domains": [
+    {
+     "domain": "linkedin.com",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "x",
+   "name": "X (Twitter)",
+   "domains": [
+    {
+     "domain": "x.com",
+     "automated_only": false
+    },
+    {
+     "domain": "twitter.com",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "uber",
+   "name": "Uber",
+   "domains": [
+    {
+     "domain": "uber.com",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "airbnb",
+   "name": "Airbnb",
+   "domains": [
+    {
+     "domain": "airbnb.com",
+     "automated_only": false
+    },
+    {
+     "domain": "airbnb.fr",
+     "automated_only": false
+    },
+    {
+     "domain": "airbnb.ch",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "booking",
+   "name": "Booking.com",
+   "domains": [
+    {
+     "domain": "booking.com",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "github",
+   "name": "GitHub",
+   "domains": [
+    {
+     "domain": "github.com",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "gitlab",
+   "name": "GitLab",
+   "domains": [
+    {
+     "domain": "gitlab.com",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "slack",
+   "name": "Slack",
+   "domains": [
+    {
+     "domain": "slack.com",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "zoom",
+   "name": "Zoom",
+   "domains": [
+    {
+     "domain": "zoom.us",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "dropbox",
+   "name": "Dropbox",
+   "domains": [
+    {
+     "domain": "dropbox.com",
+     "automated_only": false
+    },
+    {
+     "domain": "dropboxmail.com",
+     "automated_only": true
+    }
+   ]
+  },
+  {
+   "id": "notion",
+   "name": "Notion",
+   "domains": [
+    {
+     "domain": "notion.so",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "figma",
+   "name": "Figma",
+   "domains": [
+    {
+     "domain": "figma.com",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "adobe",
+   "name": "Adobe",
+   "domains": [
+    {
+     "domain": "adobe.com",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "canva",
+   "name": "Canva",
+   "domains": [
+    {
+     "domain": "canva.com",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "openai",
+   "name": "OpenAI",
+   "domains": [
+    {
+     "domain": "openai.com",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "anthropic",
+   "name": "Anthropic",
+   "domains": [
+    {
+     "domain": "anthropic.com",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "discord",
+   "name": "Discord",
+   "domains": [
+    {
+     "domain": "discord.com",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "reddit",
+   "name": "Reddit",
+   "domains": [
+    {
+     "domain": "reddit.com",
+     "automated_only": false
+    },
+    {
+     "domain": "redditmail.com",
+     "automated_only": true
+    }
+   ]
+  },
+  {
+   "id": "pinterest",
+   "name": "Pinterest",
+   "domains": [
+    {
+     "domain": "pinterest.com",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "tiktok",
+   "name": "TikTok",
+   "domains": [
+    {
+     "domain": "tiktok.com",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "snapchat",
+   "name": "Snapchat",
+   "domains": [
+    {
+     "domain": "snapchat.com",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "telegram",
+   "name": "Telegram",
+   "domains": [
+    {
+     "domain": "telegram.org",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "signal",
+   "name": "Signal",
+   "domains": [
+    {
+     "domain": "signal.org",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "steam",
+   "name": "Steam",
+   "domains": [
+    {
+     "domain": "steampowered.com",
+     "automated_only": false
+    },
+    {
+     "domain": "valvesoftware.com",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "epicgames",
+   "name": "Epic Games",
+   "domains": [
+    {
+     "domain": "epicgames.com",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "playstation",
+   "name": "PlayStation",
+   "domains": [
+    {
+     "domain": "playstation.com",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "nintendo",
+   "name": "Nintendo",
+   "domains": [
+    {
+     "domain": "nintendo.com",
+     "automated_only": false
+    },
+    {
+     "domain": "nintendo.net",
+     "automated_only": true
+    }
+   ]
+  },
+  {
+   "id": "disney",
+   "name": "Disney+",
+   "domains": [
+    {
+     "domain": "disneyplus.com",
+     "automated_only": false
+    },
+    {
+     "domain": "disney.com",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "deezer",
+   "name": "Deezer",
+   "domains": [
+    {
+     "domain": "deezer.com",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "twitch",
+   "name": "Twitch",
+   "domains": [
+    {
+     "domain": "twitch.tv",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "ebay",
+   "name": "eBay",
+   "domains": [
+    {
+     "domain": "ebay.com",
+     "automated_only": false
+    },
+    {
+     "domain": "ebay.fr",
+     "automated_only": false
+    },
+    {
+     "domain": "ebay.de",
+     "automated_only": false
+    },
+    {
+     "domain": "ebay.ch",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "aliexpress",
+   "name": "AliExpress",
+   "domains": [
+    {
+     "domain": "aliexpress.com",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "temu",
+   "name": "Temu",
+   "domains": [
+    {
+     "domain": "temu.com",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "shein",
+   "name": "SHEIN",
+   "domains": [
+    {
+     "domain": "shein.com",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "zalando",
+   "name": "Zalando",
+   "domains": [
+    {
+     "domain": "zalando.ch",
+     "automated_only": false
+    },
+    {
+     "domain": "zalando.fr",
+     "automated_only": false
+    },
+    {
+     "domain": "zalando.de",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "ikea",
+   "name": "IKEA",
+   "domains": [
+    {
+     "domain": "ikea.com",
+     "automated_only": false
+    },
+    {
+     "domain": "ikea.ch",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "decathlon",
+   "name": "Decathlon",
+   "domains": [
+    {
+     "domain": "decathlon.com",
+     "automated_only": false
+    },
+    {
+     "domain": "decathlon.fr",
+     "automated_only": false
+    },
+    {
+     "domain": "decathlon.ch",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "vinted",
+   "name": "Vinted",
+   "domains": [
+    {
+     "domain": "vinted.fr",
+     "automated_only": false
+    },
+    {
+     "domain": "vinted.com",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "etsy",
+   "name": "Etsy",
+   "domains": [
+    {
+     "domain": "etsy.com",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "revolut",
+   "name": "Revolut",
+   "domains": [
+    {
+     "domain": "revolut.com",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "wise",
+   "name": "Wise",
+   "domains": [
+    {
+     "domain": "wise.com",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "stripe",
+   "name": "Stripe",
+   "domains": [
+    {
+     "domain": "stripe.com",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "shopify",
+   "name": "Shopify",
+   "domains": [
+    {
+     "domain": "shopify.com",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "visa",
+   "name": "Visa",
+   "domains": [
+    {
+     "domain": "visa.com",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "mastercard",
+   "name": "Mastercard",
+   "domains": [
+    {
+     "domain": "mastercard.com",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "amex",
+   "name": "American Express",
+   "domains": [
+    {
+     "domain": "americanexpress.com",
+     "automated_only": false
+    },
+    {
+     "domain": "aexp.com",
+     "automated_only": true
+    }
+   ]
+  },
+  {
+   "id": "sbb",
+   "name": "CFF SBB",
+   "domains": [
+    {
+     "domain": "sbb.ch",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "post_ch",
+   "name": "La Poste suisse",
+   "domains": [
+    {
+     "domain": "post.ch",
+     "automated_only": false
+    },
+    {
+     "domain": "postfinance.ch",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "swisscom",
+   "name": "Swisscom",
+   "domains": [
+    {
+     "domain": "swisscom.ch",
+     "automated_only": false
+    },
+    {
+     "domain": "swisscom.com",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "sunrise",
+   "name": "Sunrise",
+   "domains": [
+    {
+     "domain": "sunrise.ch",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "salt",
+   "name": "Salt",
+   "domains": [
+    {
+     "domain": "salt.ch",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "ubs",
+   "name": "UBS",
+   "domains": [
+    {
+     "domain": "ubs.com",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "raiffeisen",
+   "name": "Raiffeisen",
+   "domains": [
+    {
+     "domain": "raiffeisen.ch",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "zkb",
+   "name": "Zürcher Kantonalbank",
+   "domains": [
+    {
+     "domain": "zkb.ch",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "bcv",
+   "name": "BCV",
+   "domains": [
+    {
+     "domain": "bcv.ch",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "bcge",
+   "name": "BCGE",
+   "domains": [
+    {
+     "domain": "bcge.ch",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "twint",
+   "name": "TWINT",
+   "domains": [
+    {
+     "domain": "twint.ch",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "migros",
+   "name": "Migros",
+   "domains": [
+    {
+     "domain": "migros.ch",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "coop",
+   "name": "Coop",
+   "domains": [
+    {
+     "domain": "coop.ch",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "galaxus",
+   "name": "Galaxus",
+   "domains": [
+    {
+     "domain": "galaxus.ch",
+     "automated_only": false
+    },
+    {
+     "domain": "digitec.ch",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "ricardo",
+   "name": "Ricardo",
+   "domains": [
+    {
+     "domain": "ricardo.ch",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "swiss",
+   "name": "SWISS",
+   "domains": [
+    {
+     "domain": "swiss.com",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "helsana",
+   "name": "Helsana",
+   "domains": [
+    {
+     "domain": "helsana.ch",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "css",
+   "name": "CSS",
+   "domains": [
+    {
+     "domain": "css.ch",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "axa",
+   "name": "AXA",
+   "domains": [
+    {
+     "domain": "axa.ch",
+     "automated_only": false
+    },
+    {
+     "domain": "axa.fr",
+     "automated_only": false
+    },
+    {
+     "domain": "axa.com",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "sncf",
+   "name": "SNCF",
+   "domains": [
+    {
+     "domain": "sncf.com",
+     "automated_only": false
+    },
+    {
+     "domain": "sncf-connect.com",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "laposte_fr",
+   "name": "La Poste",
+   "domains": [
+    {
+     "domain": "laposte.fr",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "orange",
+   "name": "Orange",
+   "domains": [
+    {
+     "domain": "orange.fr",
+     "automated_only": false
+    },
+    {
+     "domain": "orange.com",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "free",
+   "name": "Free",
+   "domains": [
+    {
+     "domain": "free.fr",
+     "automated_only": false
+    },
+    {
+     "domain": "iliad.fr",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "sfr",
+   "name": "SFR",
+   "domains": [
+    {
+     "domain": "sfr.fr",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "bouygues",
+   "name": "Bouygues Telecom",
+   "domains": [
+    {
+     "domain": "bouyguestelecom.fr",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "edf",
+   "name": "EDF",
+   "domains": [
+    {
+     "domain": "edf.fr",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "doctolib",
+   "name": "Doctolib",
+   "domains": [
+    {
+     "domain": "doctolib.fr",
+     "automated_only": false
+    },
+    {
+     "domain": "doctolib.com",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "leboncoin",
+   "name": "leboncoin",
+   "domains": [
+    {
+     "domain": "leboncoin.fr",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "fnac",
+   "name": "Fnac",
+   "domains": [
+    {
+     "domain": "fnac.com",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "cdiscount",
+   "name": "Cdiscount",
+   "domains": [
+    {
+     "domain": "cdiscount.com",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "airfrance",
+   "name": "Air France",
+   "domains": [
+    {
+     "domain": "airfrance.fr",
+     "automated_only": false
+    },
+    {
+     "domain": "airfrance.com",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "easyjet",
+   "name": "easyJet",
+   "domains": [
+    {
+     "domain": "easyjet.com",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "ryanair",
+   "name": "Ryanair",
+   "domains": [
+    {
+     "domain": "ryanair.com",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "lufthansa",
+   "name": "Lufthansa",
+   "domains": [
+    {
+     "domain": "lufthansa.com",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "expedia",
+   "name": "Expedia",
+   "domains": [
+    {
+     "domain": "expedia.com",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "tripadvisor",
+   "name": "Tripadvisor",
+   "domains": [
+    {
+     "domain": "tripadvisor.com",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "trainline",
+   "name": "Trainline",
+   "domains": [
+    {
+     "domain": "thetrainline.com",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "blablacar",
+   "name": "BlaBlaCar",
+   "domains": [
+    {
+     "domain": "blablacar.fr",
+     "automated_only": false
+    },
+    {
+     "domain": "blablacar.com",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "dhl",
+   "name": "DHL",
+   "domains": [
+    {
+     "domain": "dhl.com",
+     "automated_only": false
+    },
+    {
+     "domain": "dhl.de",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "ups",
+   "name": "UPS",
+   "domains": [
+    {
+     "domain": "ups.com",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "fedex",
+   "name": "FedEx",
+   "domains": [
+    {
+     "domain": "fedex.com",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "proton",
+   "name": "Proton",
+   "domains": [
+    {
+     "domain": "proton.me",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "infomaniak",
+   "name": "Infomaniak",
+   "domains": [
+    {
+     "domain": "infomaniak.com",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "tesla",
+   "name": "Tesla",
+   "domains": [
+    {
+     "domain": "tesla.com",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "samsung",
+   "name": "Samsung",
+   "domains": [
+    {
+     "domain": "samsung.com",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "hp",
+   "name": "HP",
+   "domains": [
+    {
+     "domain": "hp.com",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "dell",
+   "name": "Dell",
+   "domains": [
+    {
+     "domain": "dell.com",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "logitech",
+   "name": "Logitech",
+   "domains": [
+    {
+     "domain": "logitech.com",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "nvidia",
+   "name": "NVIDIA",
+   "domains": [
+    {
+     "domain": "nvidia.com",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "mozilla",
+   "name": "Mozilla",
+   "domains": [
+    {
+     "domain": "mozilla.org",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "wikimedia",
+   "name": "Wikimedia",
+   "domains": [
+    {
+     "domain": "wikimedia.org",
+     "automated_only": false
+    },
+    {
+     "domain": "wikipedia.org",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "duolingo",
+   "name": "Duolingo",
+   "domains": [
+    {
+     "domain": "duolingo.com",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "strava",
+   "name": "Strava",
+   "domains": [
+    {
+     "domain": "strava.com",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "garmin",
+   "name": "Garmin",
+   "domains": [
+    {
+     "domain": "garmin.com",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "patreon",
+   "name": "Patreon",
+   "domains": [
+    {
+     "domain": "patreon.com",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "deliveroo",
+   "name": "Deliveroo",
+   "domains": [
+    {
+     "domain": "deliveroo.com",
+     "automated_only": false
+    },
+    {
+     "domain": "deliveroo.fr",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "boursorama",
+   "name": "BoursoBank",
+   "domains": [
+    {
+     "domain": "boursorama.com",
+     "automated_only": false
+    },
+    {
+     "domain": "boursobank.com",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "credit_agricole",
+   "name": "Crédit Agricole",
+   "domains": [
+    {
+     "domain": "credit-agricole.fr",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "bnp",
+   "name": "BNP Paribas",
+   "domains": [
+    {
+     "domain": "bnpparibas.com",
+     "automated_only": false
+    },
+    {
+     "domain": "bnpparibas.fr",
+     "automated_only": false
+    }
+   ]
+  },
+  {
+   "id": "societe_generale",
+   "name": "Société Générale",
+   "domains": [
+    {
+     "domain": "societegenerale.fr",
+     "automated_only": false
+    },
+    {
+     "domain": "societegenerale.com",
+     "automated_only": false
+    }
+   ]
+  }
+ ]
+}

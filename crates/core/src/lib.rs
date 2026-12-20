@@ -10,7 +10,7 @@ pub mod provider;
 pub mod sample;
 
 pub use address::{Address, AddressError};
-pub use directory::{Brand, BrandDomain, Certification, Directory};
+pub use directory::{Brand, BrandDomain, Certification, Directory, DirectoryError};
 pub use inbox::{
     Contact, ConversationKey, ConversationView, Inbox, Kind, LinkError, Preferences, Settings,
 };

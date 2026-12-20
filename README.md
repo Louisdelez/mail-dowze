@@ -36,7 +36,7 @@
 | Ouverture au démarrage de l'ordinateur (option, désactivée au départ) | ✅ |
 | Annonce des nouvelles versions | ✅ |
 | Installateurs Mac, Windows et Linux | 🚧 |
-| Badge bleu des entreprises vérifiées | 🚧 |
+| Badge bleu : 116 entreprises dans une liste signée ([docs/BADGE.md](docs/BADGE.md)) | ✅ |
 | Accès depuis un téléphone | 🚧 |
 
 La synchronisation est testée sur un serveur mail local. Les grands services (Gmail, iCloud, Yahoo, Infomaniak, GMX, Bluewin, Proton par Bridge) sont prévus dans l'app, mais leur test complet reste à faire.

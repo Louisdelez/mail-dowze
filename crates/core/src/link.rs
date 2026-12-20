@@ -209,6 +209,8 @@ pub enum Event {
         message: u64,
         index: usize,
     },
+    /// Liste des entreprises vérifiées plus récente que celle livrée avec l'app.
+    Directory(crate::Directory),
     /// Une version plus récente est publiée : son numéro et la page où la télécharger.
     Update {
         version: String,

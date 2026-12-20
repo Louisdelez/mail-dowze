@@ -244,7 +244,7 @@ fn Settings() -> Element {
                 }
             }
             Switch {
-                label: "Chercher les nouvelles versions",
+                label: "Chercher les nouvelles versions et entreprises vérifiées",
                 on: !settings.no_update_check,
                 toggle: move |on| change(|s, on| s.no_update_check = !on, on),
             }

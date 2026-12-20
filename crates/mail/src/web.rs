@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 
-use maildowze_core::{Security, Server};
+use maildowze_core::{Directory, Security, Server};
 use serde_json::Value;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -16,6 +16,19 @@ pub async fn fetch(
     url: &str,
     body: Option<(&str, &str)>,
 ) -> Result<(u16, Value), Failure> {
+    let (code, content) = fetch_raw(connector, url, body).await?;
+    Ok((
+        code,
+        serde_json::from_slice(&content).unwrap_or(Value::Null),
+    ))
+}
+
+/// Comme [`fetch`], mais renvoie le contenu tel quel, octet pour octet.
+pub async fn fetch_raw(
+    connector: &Connector,
+    url: &str,
+    body: Option<(&str, &str)>,
+) -> Result<(u16, Vec<u8>), Failure> {
     let wrong = || Failure::Local(format!("Adresse incorrecte : {url}"));
     let rest = url.strip_prefix("https://").ok_or_else(wrong)?;
     let (authority, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
@@ -57,7 +70,7 @@ pub async fn fetch(
     read(&reply)
 }
 
-fn read(reply: &[u8]) -> Result<(u16, Value), Failure> {
+fn read(reply: &[u8]) -> Result<(u16, Vec<u8>), Failure> {
     let garbled = || Failure::Garbled("Réponse illisible du service".into());
     let split = reply
         .windows(4)
@@ -73,7 +86,7 @@ fn read(reply: &[u8]) -> Result<(u16, Value), Failure> {
     if head.contains("transfer-encoding: chunked") {
         body = unchunk(&body).ok_or_else(garbled)?;
     }
-    Ok((code, serde_json::from_slice(&body).unwrap_or(Value::Null)))
+    Ok((code, body))
 }
 
 fn unchunk(mut data: &[u8]) -> Option<Vec<u8>> {
@@ -110,6 +123,29 @@ pub async fn newer_version(connector: &Connector) -> Result<Option<(String, Stri
     Ok(is_newer(version, current).then(|| (version.to_owned(), page.to_owned())))
 }
 
+/// Liste des entreprises vérifiées, publiée avec le code.
+const BRANDS: &str =
+    "https://raw.githubusercontent.com/Louisdelez/mail-dowze/main/crates/core/data/marques";
+
+/// Liste signée plus récente que `known`, avec son texte et sa signature pour la garder.
+pub async fn newer_brands(
+    connector: &Connector,
+    known: u32,
+) -> Result<Option<(Directory, String, String)>, Failure> {
+    let (code, base) = fetch_raw(connector, &format!("{BRANDS}.json"), None).await?;
+    let (signed, signature) = fetch_raw(connector, &format!("{BRANDS}.sig"), None).await?;
+    if code != 200 || signed != 200 {
+        return Ok(None);
+    }
+    let base = String::from_utf8_lossy(&base).into_owned();
+    let signature = String::from_utf8_lossy(&signature).into_owned();
+    // Une liste mal signée est ignorée : l'ancienne reste en place.
+    Ok(Directory::signed(&base, &signature)
+        .ok()
+        .filter(|d| d.version > known)
+        .map(|d| (d, base, signature)))
+}
+
 fn is_newer(candidate: &str, current: &str) -> bool {
     let numbers = |v: &str| -> Vec<u64> { v.split('.').map(|n| n.parse().unwrap_or(0)).collect() };
     // Une préversion (« 0.3.0-beta ») n'est pas proposée.
@@ -123,8 +159,7 @@ mod tests {
     #[test]
     fn une_reponse_decoupee_se_recolle() {
         let reply = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n4\r\n{\"a\"\r\n3\r\n:1}\r\n0\r\n\r\n";
-        let (code, value) = read(reply).unwrap();
-        assert_eq!((code, value["a"].as_i64()), (200, Some(1)));
+        assert_eq!(read(reply).unwrap(), (200, b"{\"a\":1}".to_vec()));
     }
 
     #[test]
