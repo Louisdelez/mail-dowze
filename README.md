@@ -32,7 +32,10 @@
 | Conversations de groupe | ✅ |
 | Archiver et supprimer, aussi dans la boîte d'origine | ✅ |
 | Connexion par la page de Google et de Microsoft (Outlook) | ✅ prête, enregistrement chez eux à faire ([docs/OAUTH.md](docs/OAUTH.md)) |
-| Notifications, installateurs, mises à jour | 🚧 |
+| Notifications, réception fenêtre fermée, une seule app ouverte | ✅ |
+| Ouverture au démarrage de l'ordinateur (option, désactivée au départ) | ✅ |
+| Annonce des nouvelles versions | ✅ |
+| Installateurs Mac, Windows et Linux | 🚧 |
 | Badge bleu des entreprises vérifiées | 🚧 |
 | Accès depuis un téléphone | 🚧 |
 

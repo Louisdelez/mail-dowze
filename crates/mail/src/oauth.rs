@@ -11,13 +11,13 @@ use std::time::Duration;
 use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use chrono::Utc;
-use maildowze_core::{Address, OAuth, Password, Security, Server};
+use maildowze_core::{Address, OAuth, Password};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
-use crate::session::{Connector, Failure, Protocol};
+use crate::session::{Connector, Failure};
 
 /// Début d'un jeton durable rangé à la place d'un mot de passe. Aucun mot de passe tapé ne
 /// commence par ce caractère invisible.
@@ -348,71 +348,14 @@ async fn post(
     url: &str,
     form: &[(&str, String)],
 ) -> Result<(u16, Value), Failure> {
-    let wrong = || Failure::Local(format!("Adresse incorrecte : {url}"));
-    let rest = url.strip_prefix("https://").ok_or_else(wrong)?;
-    let (authority, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
-    let (host, port) = match authority.rsplit_once(':') {
-        Some((host, port)) => (host, port.parse().map_err(|_| wrong())?),
-        None => (authority, 443),
-    };
-    let server = Server {
-        host: host.to_owned(),
-        port,
-        security: Security::Tls,
-        username: None,
-    };
-    let mut stream = connector.reach(&server, Protocol::Smtp).await?;
     let pairs: Vec<(&str, &str)> = form.iter().map(|(k, v)| (*k, v.as_str())).collect();
     let body = encode(&pairs);
-    let path = if path.is_empty() { "/" } else { path };
-    let request = format!(
-        "POST {path} HTTP/1.1\r\nHost: {authority}\r\nContent-Type: application/x-www-form-urlencoded\r\n\
-         Accept: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-        body.len()
-    );
-    let network = |e: std::io::Error| Failure::Network(e.to_string());
-    let mut reply = Vec::new();
-    tokio::time::timeout(Duration::from_secs(30), async {
-        stream.write_all(request.as_bytes()).await?;
-        // Certains serveurs ferment sans prévenir : ce qui est déjà lu suffit.
-        let _ = stream.read_to_end(&mut reply).await;
-        Ok::<_, std::io::Error>(())
-    })
+    crate::web::fetch(
+        connector,
+        url,
+        Some(("application/x-www-form-urlencoded", &body)),
+    )
     .await
-    .map_err(|_| Failure::Network("Le service ne répond pas".into()))?
-    .map_err(network)?;
-    let garbled = || Failure::Garbled("Réponse illisible du service".into());
-    let split = reply
-        .windows(4)
-        .position(|w| w == b"\r\n\r\n")
-        .ok_or_else(garbled)?;
-    let head = String::from_utf8_lossy(&reply[..split]).to_lowercase();
-    let code = head
-        .split_whitespace()
-        .nth(1)
-        .and_then(|c| c.parse().ok())
-        .ok_or_else(garbled)?;
-    let mut body = reply[split + 4..].to_vec();
-    if head.contains("transfer-encoding: chunked") {
-        body = unchunk(&body).ok_or_else(garbled)?;
-    }
-    let value = serde_json::from_slice(&body).map_err(|_| garbled())?;
-    Ok((code, value))
-}
-
-fn unchunk(mut data: &[u8]) -> Option<Vec<u8>> {
-    let mut out = Vec::new();
-    loop {
-        let end = data.windows(2).position(|w| w == b"\r\n")?;
-        let size = std::str::from_utf8(&data[..end]).ok()?;
-        let size = usize::from_str_radix(size.split(';').next()?.trim(), 16).ok()?;
-        data = &data[end + 2..];
-        if size == 0 {
-            return Some(out);
-        }
-        out.extend_from_slice(data.get(..size)?);
-        data = data.get(size + 2..)?;
-    }
 }
 
 /// Réponse XOAUTH2 en base64, pour SMTP.
@@ -441,10 +384,6 @@ mod tests {
         assert_eq!(
             encode(&pairs),
             "redirect_uri=http%3A%2F%2F127.0.0.1%3A5%2F&scope=a%20b"
-        );
-        assert_eq!(
-            unchunk(b"4\r\n{\"a\"\r\n3\r\n:1}\r\n0\r\n\r\n").unwrap(),
-            b"{\"a\":1}"
         );
     }
 

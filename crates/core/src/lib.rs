@@ -11,7 +11,9 @@ pub mod sample;
 
 pub use address::{Address, AddressError};
 pub use directory::{Brand, BrandDomain, Certification, Directory};
-pub use inbox::{Contact, ConversationKey, ConversationView, Inbox, Kind, LinkError, Preferences};
+pub use inbox::{
+    Contact, ConversationKey, ConversationView, Inbox, Kind, LinkError, Preferences, Settings,
+};
 pub use link::{
     Command, ConnectError, Event, Outgoing, OutgoingFile, Password, Security, Server, Status,
     UNDO_SECONDS,

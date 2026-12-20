@@ -5,6 +5,7 @@ use maildowze_core::{
 };
 
 use crate::chrome::DragArea;
+use crate::chrome::WindowChrome;
 use crate::format::number;
 use crate::icons::{BACK, BUBBLES, CHECK, CHEVRON, FORWARD, GEAR, Icon, PLUS, ProviderMark, TRAY};
 use crate::state::{Attempt, Pane, State};
@@ -182,6 +183,13 @@ pub fn Accounts() -> Element {
                 onclick: move |_| state.show_pane(Pane::AddAccount),
                 "Ajouter une adresse mail"
             }
+            if let Some((version, page)) = state.update.read().clone() {
+                p { class: "group update", role: "status",
+                    "Mail Dowze {version} est disponible. "
+                    a { href: "{page}", "Le télécharger" }
+                }
+            }
+            Settings {}
             label { class: "group field",
                 h3 { "Ton nom, tel que les destinataires le voient" }
                 input {
@@ -190,6 +198,70 @@ pub fn Accounts() -> Element {
                     initial_value: "{state.inbox.peek().preferences().name}",
                     onchange: move |e| state.inbox.write().rename_me(&e.value()),
                 }
+            }
+        }
+    }
+}
+
+/// Réglages de l'app, à côté des boîtes.
+#[component]
+fn Settings() -> Element {
+    let mut state = use_context::<State>();
+    let chrome = try_use_context::<WindowChrome>();
+    let settings = state.inbox.read().preferences().settings.clone();
+    let mut autostart = use_signal(|| chrome.map(|c| c.autostart.call(None)));
+    let mut change = move |apply: fn(&mut maildowze_core::Settings, bool), on: bool| {
+        apply(state.inbox.write().settings_mut(), on);
+    };
+    rsx! {
+        section { class: "group settings",
+            h3 { "Réglages" }
+            Switch {
+                label: "Notifications des nouveaux messages",
+                on: !settings.quiet,
+                toggle: move |on| change(|s, on| s.quiet = !on, on),
+            }
+            if chrome.is_some() {
+                Switch {
+                    label: "Recevoir les messages quand la fenêtre est fermée",
+                    on: !settings.close_quits,
+                    toggle: move |on| change(|s, on| s.close_quits = !on, on),
+                }
+            }
+            if let Some(chrome) = chrome {
+                match autostart() {
+                    Some(Err(reason)) => rsx! {
+                        p { class: "soft", "Ouverture au démarrage indisponible : {reason}" }
+                    },
+                    Some(Ok(enabled)) => rsx! {
+                        Switch {
+                            label: "Ouvrir Mail Dowze au démarrage de l'ordinateur",
+                            on: enabled,
+                            toggle: move |on| autostart.set(Some(chrome.autostart.call(Some(on)))),
+                        }
+                    },
+                    None => rsx! {},
+                }
+            }
+            Switch {
+                label: "Chercher les nouvelles versions",
+                on: !settings.no_update_check,
+                toggle: move |on| change(|s, on| s.no_update_check = !on, on),
+            }
+        }
+    }
+}
+
+#[component]
+fn Switch(label: &'static str, on: bool, toggle: Callback<bool>) -> Element {
+    rsx! {
+        label { class: "switch-row",
+            span { "{label}" }
+            input {
+                r#type: "checkbox",
+                role: "switch",
+                checked: on,
+                onchange: move |e| toggle.call(e.checked()),
             }
         }
     }

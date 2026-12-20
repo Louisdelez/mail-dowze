@@ -67,6 +67,23 @@ pub struct Preferences {
     /// Nom que voient les destinataires.
     #[serde(default)]
     pub name: String,
+    #[serde(default)]
+    pub settings: Settings,
+}
+
+/// Réglages de l'app. Les valeurs par défaut sont celles d'une messagerie : notifications,
+/// et l'app reste ouverte en fond quand on ferme sa fenêtre.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Settings {
+    /// Pas de notification de nouveau message.
+    #[serde(default)]
+    pub quiet: bool,
+    /// Fermer la fenêtre quitte l'app, qui ne reçoit plus rien.
+    #[serde(default)]
+    pub close_quits: bool,
+    /// Ne pas demander à GitHub si une nouvelle version existe.
+    #[serde(default)]
+    pub no_update_check: bool,
 }
 
 /// Une clé de conversation n'est pas un texte : la table s'écrit comme une liste de paires.
@@ -232,6 +249,15 @@ impl Inbox {
 
     pub fn preferences(&self) -> &Preferences {
         &self.preferences
+    }
+
+    pub fn settings_mut(&mut self) -> &mut Settings {
+        &mut self.preferences.settings
+    }
+
+    /// Ce message est déjà là.
+    pub fn has(&self, id: u64) -> bool {
+        self.index.contains_key(&id)
     }
 
     /// Change le nom que voient les destinataires.

@@ -11,6 +11,7 @@ mod server_tests;
 mod session;
 mod smtp;
 mod sync;
+mod web;
 mod write;
 
 use std::collections::HashMap;
@@ -370,6 +371,15 @@ impl Engine {
                 self.vault
                     .forget_password(&address)
                     .map_err(|e| e.to_string())?;
+            }
+            Command::CheckUpdate => {
+                let (connector, emit) = (self.connector.clone(), self.emit.clone());
+                self.tasks.spawn(async move {
+                    // Sans réseau, on demandera plus tard : rien à signaler.
+                    if let Ok(Some((version, page))) = web::newer_version(&connector).await {
+                        emit(Event::Update { version, page });
+                    }
+                });
             }
             Command::MarkRead(ids) => {
                 lock(&self.storage).mark_read(&ids).map_err(text)?;

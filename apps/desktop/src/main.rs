@@ -1,25 +1,53 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use dioxus::desktop::{Config, LogicalSize, WindowBuilder, window};
+mod system;
+
+use dioxus::desktop::{Config, LogicalSize, WindowBuilder, WindowCloseBehaviour, window};
 use dioxus::prelude::*;
 use maildowze_mail::Vault;
 use maildowze_ui::{Backend, WindowChrome};
 
+/// Argument donné au lancement automatique : l'app démarre en fond, sans fenêtre.
+pub const IN_BACKGROUND: &str = "--en-fond";
+
 fn main() {
+    let data = config().data;
+    // Déjà ouverte : elle montre sa fenêtre, et ce lancement s'arrête là.
+    let Some(instance) = system::Instance::claim(&data) else {
+        return;
+    };
+    let hidden = std::env::args().any(|a| a == IN_BACKGROUND);
     let config = Config::new()
-        .with_window(window_builder())
+        .with_window(window_builder().with_visible(!hidden))
+        .with_close_behaviour(WindowCloseBehaviour::WindowHides)
         .with_custom_head(format!("<style>{}</style>", maildowze_ui::STYLE));
 
-    LaunchBuilder::desktop().with_cfg(config).launch(Root);
+    LaunchBuilder::desktop()
+        .with_cfg(config)
+        .with_context(instance)
+        .launch(Root);
 }
 
 #[component]
 fn Root() -> Element {
+    let tray = system::use_tray();
     use_context_provider(|| WindowChrome {
         overlay_controls: cfg!(target_os = "macos"),
         drag: Callback::new(|()| window().drag()),
         zoom: Callback::new(|()| window().toggle_maximized()),
+        notify: Callback::new(system::notify),
+        autostart: Callback::new(system::autostart),
+        stay_open: Callback::new(move |stay: bool| {
+            // Sans icône dans la barre, une fenêtre cachée ne se retrouverait plus.
+            let hides = stay && (cfg!(target_os = "macos") || tray);
+            window().set_close_behavior(if hides {
+                WindowCloseBehaviour::WindowHides
+            } else {
+                WindowCloseBehaviour::WindowCloses
+            });
+        }),
     });
+    system::use_show_requests();
     use_context_provider(connect_backend);
     #[cfg(target_os = "macos")]
     use_hook(center_window_controls);

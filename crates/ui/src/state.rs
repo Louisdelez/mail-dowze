@@ -3,11 +3,14 @@ use std::collections::BTreeMap;
 use chrono::{Duration, Utc};
 use dioxus::prelude::*;
 use maildowze_core::{
-    Address, Attachment, Command, ConnectError, ConversationKey, ConversationView, Directory,
-    Event, Inbox, Message, Outgoing, OutgoingFile, Preferences, Status, sample,
+    Address, Attachment, Command, ConnectError, ConversationKey, ConversationView, Direction,
+    Directory, Event, Inbox, Kind, Message, Origin, Outgoing, OutgoingFile, Preferences, Status,
+    sample,
 };
 
+use crate::chrome::{Notice, WindowChrome};
 use crate::composer::{data_url, excerpt};
+use crate::format::preview;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Section {
@@ -109,6 +112,8 @@ pub struct State {
     pub drafts: Signal<BTreeMap<ConversationKey, Draft>>,
     /// Change quand l'app remplace elle-même le texte en préparation.
     pub draft_turn: Signal<u32>,
+    /// Nouvelle version publiée : numéro et page.
+    pub update: Signal<Option<(String, String)>>,
     pub files: Signal<BTreeMap<FileKey, FileState>>,
     pub notice: Signal<Option<String>>,
     /// Dernières préférences enregistrées sur l'ordinateur.
@@ -137,6 +142,7 @@ impl State {
             profile_open: Signal::new(false),
             drafts: Signal::new(BTreeMap::new()),
             draft_turn: Signal::new(0),
+            update: Signal::new(None),
             files: Signal::new(BTreeMap::new()),
             notice: Signal::new(None),
             saved: Signal::new(Preferences::default()),
@@ -340,6 +346,45 @@ impl State {
         }
     }
 
+    /// Notifications des nouveaux messages, comme une messagerie : pas pour les demandes ni les
+    /// conversations archivées.
+    fn announce(
+        inbox: &Inbox,
+        fresh: Vec<(ConversationKey, Message)>,
+        selected: Option<&ConversationKey>,
+    ) {
+        let Some(chrome) = try_consume_context::<WindowChrome>() else {
+            return;
+        };
+        let notices: Vec<Notice> = fresh
+            .into_iter()
+            .filter_map(|(key, message)| {
+                let view = inbox.conversation(&key)?;
+                if view.is_unknown || view.is_archived {
+                    return None;
+                }
+                let author = (view.kind == Kind::Group).then(|| inbox.name_of(&message.address));
+                Some(Notice {
+                    title: view.title.clone(),
+                    body: preview(&message, author.as_deref()),
+                    is_shown: selected == Some(&key),
+                })
+            })
+            .collect();
+        // Beaucoup d'un coup, par exemple au retour du réseau : une seule notification.
+        if notices.len() > 3 {
+            chrome.notify.call(Notice {
+                title: "Mail Dowze".into(),
+                body: format!("{} nouveaux messages", notices.len()),
+                is_shown: false,
+            });
+        } else {
+            for notice in notices {
+                chrome.notify.call(notice);
+            }
+        }
+    }
+
     fn own_accounts(&mut self) {
         let accounts: Vec<Address> = self
             .accounts
@@ -433,9 +478,21 @@ impl State {
         }
         let mut inbox = self.inbox.write();
         let mut for_selected = false;
+        let mut fresh = Vec::new();
         for message in messages.drain(..) {
-            let key = inbox.insert(message);
+            // Seulement ce qui arrive pendant que l'app tourne, pas l'historique.
+            let is_fresh = message.direction == Direction::Incoming
+                && message.origin == Origin::Live
+                && !message.read
+                && !inbox.has(message.id);
+            let key = inbox.insert(message.clone());
             for_selected |= selected == Some(&key);
+            if is_fresh {
+                fresh.push((key, message));
+            }
+        }
+        if !inbox.preferences().settings.quiet && *self.phase.peek() == Phase::Mail {
+            Self::announce(&inbox, fresh, selected);
         }
         for_selected
     }
@@ -517,6 +574,7 @@ impl State {
                     inbox.remove(id);
                 }
             }
+            Event::Update { version, page } => self.update.set(Some((version, page))),
             Event::Delivery(id, delivery) => {
                 self.inbox
                     .write()

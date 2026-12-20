@@ -142,6 +142,8 @@ pub enum Command {
     /// Reprend un message qui n'est pas encore parti.
     Cancel(u64),
     MarkRead(Vec<u64>),
+    /// Demande à GitHub si une version plus récente existe.
+    CheckUpdate,
     /// Range ces messages dans les archives de la boîte, ou les remet à la réception.
     Archive(Vec<u64>, bool),
     /// Met ces messages à la corbeille de la boîte.
@@ -206,6 +208,11 @@ pub enum Event {
     Downloaded {
         message: u64,
         index: usize,
+    },
+    /// Une version plus récente est publiée : son numéro et la page où la télécharger.
+    Update {
+        version: String,
+        page: String,
     },
     /// Une action demandée n'a pas abouti.
     Failed(String),

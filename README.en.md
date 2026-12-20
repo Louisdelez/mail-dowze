@@ -32,7 +32,10 @@
 | Group conversations | ✅ |
 | Archive and delete, also in the original mailbox | ✅ |
 | Sign-in through Google's and Microsoft's own page (Outlook) | ✅ ready, app registration still needed ([docs/OAUTH.md](docs/OAUTH.md)) |
-| Notifications, installers, updates | 🚧 |
+| Notifications, receiving with the window closed, single instance | ✅ |
+| Open at login (option, off by default) | ✅ |
+| New version notice | ✅ |
+| Installers for Mac, Windows and Linux | 🚧 |
 | Verified company badge | 🚧 |
 | Phone access | 🚧 |
 

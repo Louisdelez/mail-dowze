@@ -41,6 +41,33 @@ pub fn App() -> Element {
         }
     });
     use_effect(move || state.save_preferences());
+    // La fenêtre fermée reste en fond, sauf si la personne préfère quitter.
+    use_effect(move || {
+        let stays = !state.inbox.read().preferences().settings.close_quits;
+        if let Some(chrome) = try_use_context::<WindowChrome>() {
+            chrome.stay_open.call(stays);
+        }
+    });
+    // Une fois au démarrage, puis chaque jour.
+    use_future(move || async move {
+        loop {
+            let allowed = !state.inbox.peek().preferences().settings.no_update_check;
+            if *state.phase.peek() == Phase::Mail && allowed {
+                state.send(maildowze_core::Command::CheckUpdate);
+            }
+            let wait = if *state.phase.peek() == Phase::Mail {
+                86_400_000
+            } else {
+                60_000
+            };
+            let pause = document::eval(&format!(
+                "await new Promise((r) => setTimeout(r, {wait})); return true"
+            ));
+            if pause.join::<bool>().await.is_err() {
+                return;
+            }
+        }
+    });
 
     let overlay = try_use_context::<WindowChrome>().is_some_and(|c| c.overlay_controls);
     let phase = state.phase.read().clone();
