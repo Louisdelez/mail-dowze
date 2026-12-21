@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
 members = ["crates/*", "apps/desktop"]
+# Le serveur a son propre espace : sqlx et rusqlite ne peuvent pas cohabiter dans un même Cargo.lock.
+exclude = ["apps/serveur"]
 
 [workspace.package]
 version = "0.1.0"

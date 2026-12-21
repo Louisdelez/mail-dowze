@@ -146,6 +146,18 @@ pub enum Command {
     CheckUpdate,
     /// Redonne tout le contenu, pour le pont du téléphone qui démarre (voir [`Event::Snapshot`]).
     Snapshot,
+    /// Connexion au compte Mail Dowze (`create` : inscription).
+    SignIn {
+        server: String,
+        email: String,
+        password: String,
+        name: String,
+        create: bool,
+    },
+    /// Déconnecte cet ordinateur du compte Mail Dowze.
+    SignOut,
+    /// Oublie une boîte retenue par le compte, sans la reconnecter.
+    ForgetRemembered(Address),
     /// Range ces messages dans les archives de la boîte, ou les remet à la réception.
     Archive(Vec<u64>, bool),
     /// Met ces messages à la corbeille de la boîte.
@@ -185,6 +197,14 @@ pub enum Event {
         preferences: Preferences,
         messages: Vec<Message>,
     },
+    /// Compte Mail Dowze de cet ordinateur, au démarrage et à chaque changement.
+    Account(Option<AccountInfo>),
+    /// Connexion au compte refusée, ou compte déconnecté de cet ordinateur.
+    AccountFailed(String),
+    /// Boîtes retenues par le compte mais pas encore connectées sur cet ordinateur.
+    Remembered(Vec<RememberedBox>),
+    /// Préférences retrouvées dans le compte, sur un ordinateur qui n'en avait pas.
+    Restored(Preferences),
     /// Réponse à [`Command::Snapshot`] : comme `Ready`, pour le pont du téléphone seulement.
     Snapshot {
         accounts: Vec<Address>,
@@ -240,4 +260,28 @@ pub enum ConnectError {
     /// Serveur introuvable, ou trouvé ailleurs que chez le fournisseur : à confirmer.
     ServerNeeded(Option<Server>),
     Other(String),
+}
+
+/// Compte Mail Dowze de cet ordinateur.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountInfo {
+    /// `https://dmail.dowze.ch`.
+    pub server: String,
+    pub email: String,
+    pub name: String,
+    /// Jeton de cet ordinateur : il ne sert qu'au relais du téléphone, dans cette app.
+    pub token: String,
+    /// Identifiant de cet ordinateur dans le compte.
+    pub computer: String,
+}
+
+/// Boîte gardée par le compte : de quoi la reconnecter, jamais son mot de passe.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RememberedBox {
+    pub address: Address,
+    /// Identifiant du service (`gmail`, `outlook`…) ; vide pour une boîte réglée à la main.
+    pub service: String,
+    pub name: String,
+    pub server: Option<Server>,
+    pub sender: Option<Server>,
 }

@@ -9,7 +9,9 @@
 //!   l'interface, et envoie ses demandes au moteur comme elle.
 
 mod api;
+mod chiffre;
 mod pairing;
+mod relais;
 mod server;
 
 use std::net::SocketAddr;
@@ -20,6 +22,7 @@ use maildowze_core::{Address, Command, Directory, Event, Inbox};
 use tokio::sync::{broadcast, mpsc::UnboundedSender, oneshot};
 
 pub use pairing::Device;
+pub use relais::{RelayConfig, RelayDevice, RelayStatus};
 
 /// Réglages du pont.
 pub struct Config {
@@ -41,6 +44,8 @@ pub struct Status {
     /// Empreinte du certificat, pour la comparer sur le téléphone.
     pub fingerprint: String,
     pub devices: Vec<Device>,
+    /// Accès par le relais de dmail.dowze.ch.
+    pub relay: Option<RelayStatus>,
 }
 
 pub(crate) struct Shared {
@@ -70,52 +75,130 @@ impl Shared {
     }
 }
 
-/// Pont en marche. L'arrêter ferme le serveur.
-pub struct Bridge {
-    shared: Arc<Shared>,
+/// Serveur du Wi-Fi en marche.
+struct Lan {
     address: String,
     fingerprint: String,
     stop: Option<oneshot::Sender<()>>,
 }
 
+impl Drop for Lan {
+    fn drop(&mut self) {
+        if let Some(stop) = self.stop.take() {
+            let _ = stop.send(());
+        }
+    }
+}
+
+/// Pont du téléphone : sur le Wi-Fi, par le relais de dmail.dowze.ch, ou les deux.
+pub struct Bridge {
+    shared: Arc<Shared>,
+    data: PathBuf,
+    runtime: Option<tokio::runtime::Runtime>,
+    lan: Option<Lan>,
+    relay: Option<(Arc<relais::Relay>, RelayConfig, oneshot::Sender<()>)>,
+}
+
 impl Bridge {
-    /// Démarre le serveur sur son propre fil.
-    pub fn start(config: Config, commands: UnboundedSender<Command>) -> Result<Self, String> {
+    /// Prépare le pont, sans rien ouvrir.
+    pub fn new(data: PathBuf, commands: UnboundedSender<Command>) -> Result<Self, String> {
         let (changes, _) = broadcast::channel(64);
         let shared = Arc::new(Shared {
             inbox: Mutex::new(Inbox::new(Directory::builtin())),
             accounts: Mutex::new(Vec::new()),
             commands,
-            pairing: Mutex::new(pairing::Pairing::load(&config.data)),
+            pairing: Mutex::new(pairing::Pairing::load(&data)),
             changes,
         });
-        let (stop, stopped) = oneshot::channel();
-        let (ready, started) = std::sync::mpsc::channel();
-        let task_shared = shared.clone();
-        std::thread::Builder::new()
-            .name("pont-telephone".into())
-            .spawn(move || {
-                let runtime = tokio::runtime::Builder::new_multi_thread()
-                    .worker_threads(2)
-                    .enable_all()
-                    .build();
-                match runtime {
-                    Ok(runtime) => {
-                        runtime.block_on(server::serve(config, task_shared, ready, stopped))
-                    }
-                    Err(error) => {
-                        let _ = ready.send(Err(error.to_string()));
-                    }
-                }
-            })
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .thread_name("pont-telephone")
+            .enable_all()
+            .build()
             .map_err(|e| e.to_string())?;
-        let (address, fingerprint) = started.recv().map_err(|e| e.to_string())??;
         Ok(Self {
             shared,
+            data,
+            runtime: Some(runtime),
+            lan: None,
+            relay: None,
+        })
+    }
+
+    /// Démarre le pont avec le serveur du Wi-Fi.
+    pub fn start(config: Config, commands: UnboundedSender<Command>) -> Result<Self, String> {
+        let mut bridge = Self::new(config.data.clone(), commands)?;
+        bridge.start_lan(config)?;
+        Ok(bridge)
+    }
+
+    fn runtime(&self) -> &tokio::runtime::Runtime {
+        self.runtime.as_ref().expect("pont en marche")
+    }
+
+    /// Ouvre le serveur du Wi-Fi.
+    pub fn start_lan(&mut self, config: Config) -> Result<(), String> {
+        if self.lan.is_some() {
+            return Ok(());
+        }
+        let (stop, stopped) = oneshot::channel();
+        let (ready, started) = std::sync::mpsc::channel();
+        self.runtime()
+            .spawn(server::serve(config, self.shared.clone(), ready, stopped));
+        let (address, fingerprint) = started.recv().map_err(|e| e.to_string())??;
+        self.lan = Some(Lan {
             address,
             fingerprint,
             stop: Some(stop),
-        })
+        });
+        Ok(())
+    }
+
+    pub fn stop_lan(&mut self) {
+        self.lan = None;
+    }
+
+    pub fn has_lan(&self) -> bool {
+        self.lan.is_some()
+    }
+
+    /// Se connecte au relais avec le compte de l'ordinateur. Rien ne change si c'est déjà le cas.
+    pub fn start_relay(&mut self, config: RelayConfig) -> Result<(), String> {
+        if self
+            .relay
+            .as_ref()
+            .is_some_and(|(_, current, _)| *current == config)
+        {
+            return Ok(());
+        }
+        self.stop_relay();
+        let relay = Arc::new(relais::Relay::load(&self.data)?);
+        let (stop, stopped) = oneshot::channel();
+        self.runtime().spawn(relais::run(
+            self.shared.clone(),
+            relay.clone(),
+            config.clone(),
+            stopped,
+        ));
+        self.relay = Some((relay, config, stop));
+        Ok(())
+    }
+
+    pub fn stop_relay(&mut self) {
+        if let Some((_, _, stop)) = self.relay.take() {
+            let _ = stop.send(());
+        }
+    }
+
+    pub fn has_relay(&self) -> bool {
+        self.relay.is_some()
+    }
+
+    /// Nouveau lien d'association par le relais (QR code), valable 10 minutes.
+    pub fn new_relay_link(&self) {
+        if let Some((relay, ..)) = &self.relay {
+            relay.new_link();
+        }
     }
 
     /// Suit ce que le moteur annonce, comme l'interface.
@@ -201,23 +284,38 @@ impl Bridge {
     /// Retire l'accès à tous les téléphones associés.
     pub fn forget_devices(&self) {
         self.shared.pairing().forget_devices();
+        if let Some((relay, ..)) = &self.relay {
+            relay.forget_devices();
+        }
     }
 
     pub fn status(&self) -> Status {
         let pairing = self.shared.pairing();
         Status {
-            address: self.address.clone(),
-            code: pairing.code(),
-            fingerprint: self.fingerprint.clone(),
+            address: self
+                .lan
+                .as_ref()
+                .map(|l| l.address.clone())
+                .unwrap_or_default(),
+            code: self.lan.as_ref().and(pairing.code()),
+            fingerprint: self
+                .lan
+                .as_ref()
+                .map(|l| l.fingerprint.clone())
+                .unwrap_or_default(),
             devices: pairing.devices().to_vec(),
+            relay: self.relay.as_ref().map(|(relay, ..)| relay.status()),
         }
     }
 }
 
 impl Drop for Bridge {
     fn drop(&mut self) {
-        if let Some(stop) = self.stop.take() {
-            let _ = stop.send(());
+        self.lan = None;
+        self.stop_relay();
+        // Peut arriver depuis une tâche asynchrone (essais) : sans attendre.
+        if let Some(runtime) = self.runtime.take() {
+            runtime.shutdown_background();
         }
     }
 }

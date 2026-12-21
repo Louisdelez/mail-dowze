@@ -1,0 +1,42 @@
+[package]
+name = "maildowze-serveur"
+description = "Serveur de dmail.dowze.ch : site, comptes Mail Dowze et relais chiffré vers l'ordinateur."
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/Louisdelez/mail-dowze"
+publish = false
+
+# Espace de travail à part (voir le Cargo.toml de la racine).
+[workspace]
+
+[[bin]]
+name = "mail-dowze-serveur"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+argon2 = "0.5"
+axum = { version = "0.8", features = ["ws"] }
+base64 = "0.22"
+chrono = { version = "0.4", features = ["serde"] }
+futures-util = "0.3"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+getrandom = "0.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "postgres", "uuid", "chrono", "migrate", "macros", "json"] }
+thiserror = "2"
+tokio = { version = "1", features = ["full"] }
+tower-http = { version = "0.6", features = ["fs", "set-header", "limit"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+uuid = { version = "1", features = ["v4", "serde"] }
+
+[dev-dependencies]
+tokio-tungstenite = "0.28"
+
+[profile.release]
+lto = "thin"
+strip = true

@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/icons/icon.svg">
+<link rel="stylesheet" href="/css/site.css">
+<title>Confidentialité · Mail Dowze</title>
+</head>
+<body>
+<header class="top"><div class="wrap">
+  <a class="brand" href="/"><img src="/icons/icon.svg" alt="">Mail Dowze</a>
+  <nav><a class="hide-small" href="/#fonctions">Fonctions</a><a href="/telecharger">Télécharger</a><a class="pill small" href="/compte/" data-compte>Mon compte</a></nav>
+</div></header>
+<main class="legal">
+<h1>Politique de confidentialité de Mail Dowze</h1>
+<p><em>Version du 21 décembre 2026. Ce texte est un modèle à faire relire par une personne compétente en droit (Suisse : nLPD ; Union européenne : RGPD) avant l'ouverture au public.</em></p>
+<h2>En bref</h2>
+<p>Mail Dowze est une app installée sur ton ordinateur. <strong>Tes mails et les mots de passe de tes boîtes restent sur ton ordinateur.</strong> Ton compte Mail Dowze, sur dmail.dowze.ch, garde seulement tes réglages et la liste de tes boîtes, et relaie ton téléphone vers ton ordinateur sans pouvoir lire ce qui passe.</p>
+<h2>Ce que l'app garde sur ton ordinateur</h2>
+<table><thead><tr><th>Donnée</th><th>Protection</th></tr></thead><tbody><tr><td>Mails, pièces jointes, contacts, décisions (bloqué, accepté, archivé)</td><td>Base chiffrée (SQLCipher), clé dans le trousseau du système</td></tr><tr><td>Mots de passe et autorisations Google ou Microsoft</td><td>Trousseau du système (macOS Trousseau, Windows Gestionnaire d'identification, Linux Secret Service)</td></tr><tr><td>Clé de chiffrement du relais, téléphones associés</td><td>Dossier de l'app (la clé privée n'en sort jamais)</td></tr></tbody></table>
+<h2>Ce que ton compte Mail Dowze garde sur dmail.dowze.ch</h2>
+<p>Le serveur tourne sur une machine gérée par le projet Mail Dowze.</p>
+<table><thead><tr><th>Donnée</th><th>Pourquoi</th></tr></thead><tbody><tr><td>Ton adresse e-mail et ton nom</td><td>Te connecter</td></tr><tr><td>Une empreinte de ton mot de passe (Argon2id), jamais le mot de passe</td><td>Vérifier ta connexion</td></tr><tr><td>Tes réglages, tes contacts et tes décisions (bloqué, accepté, archivé)</td><td>Les retrouver sur un nouvel ordinateur</td></tr><tr><td>L'adresse, le service et les réglages de serveur de chaque boîte ajoutée, <strong>jamais son mot de passe</strong></td><td>Retrouver tes boîtes prêtes à reconnecter</td></tr><tr><td>Tes ordinateurs et navigateurs connectés (nom, dernière visite, clé publique de l'ordinateur)</td><td>Les montrer et te permettre de les déconnecter</td></tr></tbody></table>
+<p>Le serveur ne reçoit <strong>aucun mail</strong>. Il refuse les réglages de boîte qui contiendraient un mot de passe.</p>
+<h2>Le relais du téléphone</h2>
+<p>Ton téléphone joint ton ordinateur par dmail.dowze.ch. Le contenu est <strong>chiffré de bout en bout</strong> (P-256, AES-256-GCM) entre le téléphone et l'ordinateur : le serveur transmet sans pouvoir lire. Le téléphone ne fait confiance qu'à la clé de l'ordinateur lue dans son QR code, jamais à une clé donnée par le serveur. Rien de ce qui passe par le relais n'est enregistré.</p>
+<h2>Avec qui l'app communique</h2>
+<ul><li><strong>Tes services mail</strong> (Gmail, Outlook, iCloud, etc.) : directement, connexion chiffrée.</li><li><strong>Google ou Microsoft</strong>, si tu choisis leur page de connexion.</li><li><strong>dmail.dowze.ch</strong> : ton compte et le relais du téléphone.</li><li><strong>GitHub</strong>, une fois par jour si le réglage est allumé : nouvelle version et liste des entreprises vérifiées.</li></ul>
+<p>L'app et le site ne contiennent <strong>aucune mesure d'audience, publicité ni rapport d'erreur automatique</strong>. Le site n'utilise qu'un cookie, celui de ta session.</p>
+<h2>Données Google</h2>
+<p>L'utilisation et le transfert, par Mail Dowze, d'informations reçues des API Google respectent la <a href="https://developers.google.com/terms/api-services-user-data-policy">Règle relative aux données des utilisateurs des services d'API Google</a>, y compris ses exigences d'utilisation limitée (<em>Limited Use</em>). Concrètement :</p>
+<ul><li>les mails Gmail servent uniquement à les afficher et à y répondre dans l'app, sur ton ordinateur ;</li><li>ils ne sont transmis à personne, ni utilisés pour de la publicité, ni pour entraîner un modèle d'intelligence artificielle ;</li><li>personne ne les lit, ni chez Mail Dowze ni ailleurs.</li></ul>
+<h2>Tes droits</h2>
+<p>Tes mails sont sur ton ordinateur : tu les gères dans l'app. Ce que garde ton compte se voit sur <a href="https://dmail.dowze.ch/compte/">dmail.dowze.ch/compte</a>, où <strong>Supprimer mon compte</strong> efface tout aussitôt. Les sauvegardes du serveur sont effacées au fil de leur rotation. Pour retirer l'accès de Mail Dowze à ton compte : <a href="https://myaccount.google.com/permissions">Google</a>, <a href="https://account.live.com/consent/Manage">Microsoft</a>.</p>
+<h2>Contact</h2>
+<p>Questions : <a href="https://github.com/Louisdelez/mail-dowze/issues">issues du projet</a>. Failles de sécurité : voir <a href="https://github.com/Louisdelez/mail-dowze/blob/main/SECURITY.md">SECURITY.md</a>.</p>
+</main>
+<footer><div class="wrap">
+  <span>Mail Dowze, logiciel libre sous licence MIT</span>
+  <a href="https://github.com/Louisdelez/mail-dowze">Code source</a>
+  <a href="/telecharger">Télécharger</a>
+</div></footer>
+<script src="/js/site.js" defer></script>
+</body>
+</html>

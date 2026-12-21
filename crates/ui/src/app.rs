@@ -4,6 +4,7 @@ use futures_util::StreamExt;
 use crate::accounts::{AccountMenu, Accounts, AddAccount, Welcome};
 use crate::backend::Backend;
 use crate::chrome::{DragArea, PhoneRequest, WindowChrome};
+use crate::cloud::SignIn;
 use crate::icons::{BUBBLES, CLOSE, Icon, SHIELD};
 use crate::new_message::NewMessage;
 use crate::profile::Profile;
@@ -50,12 +51,17 @@ pub fn App() -> Element {
     });
     // Le pont du téléphone suit le réglage, une fois les boîtes ouvertes.
     use_effect(move || {
-        let wanted = state.inbox.read().preferences().settings.phone;
+        let settings = state.inbox.read().preferences().settings.clone();
         if *state.phase.read() == Phase::Mail
             && let Some(chrome) = try_use_context::<WindowChrome>()
-            && chrome.phone.call(PhoneRequest::Read).on != wanted
         {
-            chrome.phone.call(PhoneRequest::Enable(wanted));
+            let now = chrome.phone.call(PhoneRequest::Read);
+            if now.on != settings.phone || (settings.phone && now.lan != settings.phone_lan) {
+                chrome.phone.call(PhoneRequest::Enable {
+                    on: settings.phone,
+                    lan: settings.phone_lan,
+                });
+            }
         }
     });
     // Une fois au démarrage, puis chaque jour.
@@ -81,6 +87,12 @@ pub fn App() -> Element {
 
     let overlay = try_use_context::<WindowChrome>().is_some_and(|c| c.overlay_controls);
     let phase = state.phase.read().clone();
+    // Sans compte, rien d'autre que l'écran de connexion (les faux messages restent possibles).
+    let signed_out = {
+        let cloud = state.cloud.read();
+        cloud.known && cloud.info.is_none()
+    };
+    let gate = signed_out && matches!(phase, Phase::Welcome | Phase::Mail);
 
     rsx! {
         match phase {
@@ -98,6 +110,7 @@ pub fn App() -> Element {
                     }
                 }
             },
+            _ if gate => rsx! { SignIn {} },
             Phase::Welcome => rsx! { Welcome {} },
             Phase::Demo | Phase::Mail => rsx! { Messages { overlay } },
         }

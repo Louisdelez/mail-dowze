@@ -1,5 +1,8 @@
 //! Pont du téléphone avec de faux messages, sur cet ordinateur seulement, pour voir l'app web.
 //! `cargo run -p maildowze-bridge --example essai`, puis ouvrir l'adresse affichée.
+//!
+//! Avec `MAIL_DOWZE_RELAIS=<serveur>` et `MAIL_DOWZE_JETON=<jeton d'ordinateur>`, il se connecte aussi
+//! au relais de ce serveur et affiche un lien d'association (voir docs/TELEPHONE.md).
 
 use chrono::{Duration, Utc};
 use maildowze_bridge::{Bridge, Config};
@@ -76,7 +79,7 @@ fn main() {
     let (commands, mut sent) = tokio::sync::mpsc::unbounded_channel();
     let data = std::env::temp_dir().join("mail-dowze-pont-essai");
     std::fs::create_dir_all(&data).unwrap();
-    let bridge = Bridge::start(
+    let mut bridge = Bridge::start(
         Config {
             data,
             listen: ([127, 0, 0, 1], 47299).into(),
@@ -93,6 +96,23 @@ fn main() {
     });
     let status = bridge.status();
     println!("{}  code {}", status.address, bridge.new_code());
+    if let (Ok(server), Ok(token)) = (
+        std::env::var("MAIL_DOWZE_RELAIS"),
+        std::env::var("MAIL_DOWZE_JETON"),
+    ) {
+        bridge
+            .start_relay(maildowze_bridge::RelayConfig {
+                server,
+                token,
+                name: "Ordinateur d'essai".into(),
+            })
+            .unwrap();
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        bridge.new_relay_link();
+        let relay = bridge.status().relay.unwrap_or_default();
+        println!("relais : connecté {} {:?}", relay.connected, relay.error);
+        println!("lien : {}", relay.link.unwrap_or_default());
+    }
     while let Some(command) = sent.blocking_recv() {
         println!("demande : {command:?}");
     }

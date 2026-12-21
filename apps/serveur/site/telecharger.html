@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/icons/icon.svg">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<link rel="stylesheet" href="/css/site.css">
+<title>Télécharger · Mail Dowze</title>
+</head>
+<body>
+<header class="top"><div class="wrap">
+  <a class="brand" href="/"><img src="/icons/icon.svg" alt="">Mail Dowze</a>
+  <nav><a class="hide-small" href="/#fonctions">Fonctions</a><a href="/telecharger">Télécharger</a><a class="pill small" href="/compte/" data-compte>Mon compte</a></nav>
+</div></header>
+<main>
+<section class="section"><div class="wrap">
+  <h2>Télécharger Mail Dowze</h2>
+  <p class="sub">Commence par l'app de ton ordinateur : elle se connecte à tes boîtes mail. Ton téléphone y accède ensuite par l'app web.</p>
+
+  <div class="platforms" id="ordinateur">
+    <div class="card" data-systeme="mac">
+      <h3>💻 Mac</h3>
+      <ol class="steps">
+        <li>Télécharge le fichier <b>.dmg</b> et ouvre-le.</li>
+        <li>Glisse <b>Mail Dowze</b> dans <b>Applications</b>.</li>
+        <li>La première fois : clic droit sur l'app → <b>Ouvrir</b> → <b>Ouvrir</b>.</li>
+      </ol>
+      <a class="pill" data-fichier="mac" href="https://github.com/Louisdelez/mail-dowze/releases">Télécharger pour Mac</a>
+    </div>
+    <div class="card" data-systeme="windows">
+      <h3>🪟 Windows</h3>
+      <ol class="steps">
+        <li>Télécharge l'installateur <b>.exe</b> et ouvre-le.</li>
+        <li>Si Windows affiche « Windows a protégé votre ordinateur » : <b>Informations complémentaires</b> → <b>Exécuter quand même</b>.</li>
+        <li>Mail Dowze s'installe pour toi, sans droits d'administrateur.</li>
+      </ol>
+      <a class="pill" data-fichier="windows" href="https://github.com/Louisdelez/mail-dowze/releases">Télécharger pour Windows</a>
+    </div>
+    <div class="card" data-systeme="linux">
+      <h3>🐧 Linux</h3>
+      <ol class="steps">
+        <li>Télécharge le paquet <b>.deb</b> (Ubuntu 22.04 et plus, Debian 12 et plus).</li>
+        <li>Installe-le : <b>sudo apt install ./mail-dowze_*.deb</b></li>
+        <li>Ouvre Mail Dowze depuis tes applications.</li>
+      </ol>
+      <a class="pill" data-fichier="linux" href="https://github.com/Louisdelez/mail-dowze/releases">Télécharger pour Linux</a>
+    </div>
+  </div>
+  <p class="note warn" id="non-signe">Les installateurs ne sont pas encore signés par Apple ni par Microsoft : c'est pour ça que ton ordinateur avertit à la première ouverture.</p>
+  <p class="note" id="version" hidden></p>
+</div></section>
+
+<section class="section alt" id="telephone"><div class="wrap">
+  <h2>Sur ton téléphone</h2>
+  <p class="sub">L'app web s'installe sur l'écran d'accueil, comme une vraie app. Elle n'est pas sur l'App Store ni sur le Play Store.</p>
+  <div class="platforms">
+    <div class="card" data-systeme="iphone">
+      <h3> iPhone et iPad</h3>
+      <ol class="steps">
+        <li>Ouvre <b>dmail.dowze.ch/app</b> dans <b>Safari</b>.</li>
+        <li>Touche <b>Partager</b> (le carré avec une flèche).</li>
+        <li>Choisis <b>Sur l'écran d'accueil</b>, puis <b>Ajouter</b>.</li>
+        <li>Ouvre Mail Dowze depuis son icône et connecte-toi.</li>
+      </ol>
+      <a class="pill" href="/app/">Ouvrir l'app web</a>
+    </div>
+    <div class="card" data-systeme="android">
+      <h3>🤖 Android</h3>
+      <ol class="steps">
+        <li>Ouvre <b>dmail.dowze.ch/app</b> dans <b>Chrome</b>.</li>
+        <li>Touche le menu <b>⋮</b>, puis <b>Installer l'application</b>.</li>
+        <li>Ouvre Mail Dowze depuis son icône et connecte-toi.</li>
+      </ol>
+      <a class="pill" href="/app/">Ouvrir l'app web</a>
+    </div>
+    <div class="card" data-systeme="autre">
+      <h3>🖥 Un autre ordinateur</h3>
+      <ol class="steps">
+        <li>Ouvre <b>dmail.dowze.ch/app</b> dans Chrome, Edge ou Safari.</li>
+        <li>Clique sur l'icône d'installation dans la barre d'adresse (facultatif).</li>
+        <li>Connecte-toi, puis colle le lien d'association affiché par ton ordinateur principal.</li>
+      </ol>
+      <a class="pill" href="/app/">Ouvrir l'app web</a>
+    </div>
+  </div>
+  <p class="note">Ensuite, associe le téléphone : sur ton ordinateur, Mail Dowze → <b>Réglages</b> → <b>Accès depuis le téléphone</b> → <b>Associer un téléphone</b>, et scanne le QR code. Ton ordinateur doit rester allumé avec Mail Dowze ouvert (fenêtre fermée, c'est bon).</p>
+</div></section>
+</main>
+<footer><div class="wrap">
+  <span>Mail Dowze, logiciel libre sous licence MIT</span>
+  <a href="https://github.com/Louisdelez/mail-dowze">Code source</a>
+  <a href="/confidentialite">Confidentialité</a>
+  <a href="/telecharger">Télécharger</a>
+</div></footer>
+<script src="/js/site.js" defer></script>
+<script src="/js/telecharger.js" defer></script>
+</body>
+</html>

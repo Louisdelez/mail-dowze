@@ -3,9 +3,9 @@ use std::collections::BTreeMap;
 use chrono::{Duration, Utc};
 use dioxus::prelude::*;
 use maildowze_core::{
-    Address, Attachment, Command, ConnectError, ConversationKey, ConversationView, Direction,
-    Directory, Event, Inbox, Kind, Message, Origin, Outgoing, OutgoingFile, Preferences, Status,
-    sample,
+    AccountInfo, Address, Attachment, Command, ConnectError, ConversationKey, ConversationView,
+    Direction, Directory, Event, Inbox, Kind, Message, Origin, Outgoing, OutgoingFile, Preferences,
+    RememberedBox, Status, sample,
 };
 
 use crate::chrome::{Notice, WindowChrome};
@@ -62,6 +62,25 @@ pub enum Attempt {
     Failed(ConnectError),
 }
 
+/// Compte Mail Dowze de cet ordinateur.
+#[derive(Clone, Default, PartialEq)]
+pub struct Cloud {
+    /// Le moteur a dit s'il y a un compte.
+    pub known: bool,
+    pub info: Option<AccountInfo>,
+    /// Connexion en cours.
+    pub busy: bool,
+    pub error: Option<String>,
+}
+
+/// Serveur du compte. `MAIL_DOWZE_SERVEUR` le change, pour les essais.
+pub fn cloud_server() -> String {
+    std::env::var("MAIL_DOWZE_SERVEUR")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "https://dmail.dowze.ch".into())
+}
+
 /// Message en cours d'écriture, gardé quand on change de conversation.
 #[derive(Clone, Default, PartialEq)]
 pub struct Draft {
@@ -116,6 +135,9 @@ pub struct State {
     pub update: Signal<Option<(String, String)>>,
     pub files: Signal<BTreeMap<FileKey, FileState>>,
     pub notice: Signal<Option<String>>,
+    pub cloud: Signal<Cloud>,
+    /// Boîtes du compte pas encore connectées sur cet ordinateur.
+    pub remembered: Signal<Vec<RememberedBox>>,
     /// Dernières préférences enregistrées sur l'ordinateur.
     saved: Signal<Preferences>,
 }
@@ -145,6 +167,8 @@ impl State {
             update: Signal::new(None),
             files: Signal::new(BTreeMap::new()),
             notice: Signal::new(None),
+            cloud: Signal::new(Cloud::default()),
+            remembered: Signal::new(Vec::new()),
             saved: Signal::new(Preferences::default()),
         }
     }
@@ -418,6 +442,22 @@ impl State {
         }
     }
 
+    /// Connexion (ou inscription) au compte Mail Dowze.
+    pub fn sign_in(mut self, email: String, password: String, name: String, create: bool) {
+        {
+            let mut cloud = self.cloud.write();
+            cloud.busy = true;
+            cloud.error = None;
+        }
+        self.send(Command::SignIn {
+            server: cloud_server(),
+            email,
+            password,
+            name,
+            create,
+        });
+    }
+
     pub fn start_demo(mut self) {
         self.reset(sample::inbox(Utc::now()));
         self.accounts.set(
@@ -636,6 +676,26 @@ impl State {
                 self.notice.set(Some(reason));
             }
             Event::Broken(reason) => self.phase.set(Phase::Broken(reason)),
+            Event::Account(info) => {
+                let mut cloud = self.cloud.write();
+                cloud.known = true;
+                cloud.busy = false;
+                if info.is_some() {
+                    cloud.error = None;
+                }
+                cloud.info = info;
+            }
+            Event::AccountFailed(reason) => {
+                let mut cloud = self.cloud.write();
+                cloud.busy = false;
+                cloud.error = Some(reason);
+            }
+            Event::Remembered(boxes) => self.remembered.set(boxes),
+            Event::Restored(preferences) => {
+                // Réglages repris du compte, sur un ordinateur neuf.
+                self.saved.set(preferences.clone());
+                self.inbox.write().restore(preferences);
+            }
         }
     }
 

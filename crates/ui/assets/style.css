@@ -349,3 +349,10 @@ label.icon-button:focus-within { outline: 3px solid color-mix(in srgb, var(--acc
 .devices { list-style: none; display: flex; flex-direction: column; gap: 4px; }
 .devices small { color: var(--secondary); }
 .destructive-text { color: var(--red); align-self: flex-start; }
+.remembered { display: grid; gap: 8px; margin-bottom: 12px; }
+.remembered-row { display: flex; align-items: center; gap: 10px; }
+.remembered-row .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; text-align: left; }
+.group.cloud { display: grid; gap: 6px; }
+.cloud-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 4px; }
+.cloud-actions a.capsule { display: inline-flex; align-items: center; color: inherit; text-decoration: none; }
+.pairing-code-inline { letter-spacing: .08em; }

@@ -1,5 +1,6 @@
 //! Relie l'app aux boîtes mail : connexion, synchronisation et pièces jointes.
 
+mod cloud;
 mod compose;
 mod discover;
 mod download;
@@ -24,14 +25,15 @@ use chrono::Utc;
 use futures::future::join_all;
 use maildowze_core::provider::PROVIDERS;
 use maildowze_core::{
-    Address, Command, ConnectError, Delivery, Directory, Event, OAuth, OutgoingFile, Password,
-    Provider, Server, UNDO_SECONDS,
+    AccountInfo, Address, Command, ConnectError, Delivery, Directory, Event, OAuth, OutgoingFile,
+    Password, Preferences, Provider, RememberedBox, Server, UNDO_SECONDS,
 };
 use maildowze_storage::{Account, Destination, Storage};
 use maildowze_trust::Checker;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::task::{AbortHandle, JoinSet};
 
+pub use cloud::computer_name;
 pub use maildowze_storage::Vault;
 pub use rustls_pki_types::CertificateDer;
 
@@ -101,6 +103,13 @@ struct Engine {
     /// Numéro de la liste des entreprises vérifiées en place.
     brands: u32,
     data: PathBuf,
+    /// Compte Mail Dowze de cet ordinateur.
+    cloud: Option<AccountInfo>,
+    /// Boîtes retenues par le compte, connectées ici ou non.
+    remembered: Vec<RememberedBox>,
+    cloud_news: UnboundedSender<cloud::News>,
+    /// Envoi des réglages au compte, regroupé quelques secondes.
+    pushing: Option<AbortHandle>,
 }
 
 /// Ce qui tourne pour une boîte : la synchronisation et l'envoi.
@@ -164,6 +173,7 @@ async fn run(
         emit(Event::Directory(saved));
     }
 
+    let (cloud_news, mut news) = unbounded_channel::<cloud::News>();
     let mut engine = Engine {
         storage: Arc::new(Mutex::new(storage)),
         vault: config.vault,
@@ -176,7 +186,12 @@ async fn run(
         brands,
         data: config.data.clone(),
         tasks: JoinSet::new(),
+        cloud: None,
+        remembered: Vec::new(),
+        cloud_news,
+        pushing: None,
     };
+    engine.wake_cloud();
     for account in accounts {
         match engine.vault.password(&account.address) {
             Ok(Some(password)) => engine.follow(account, password),
@@ -203,6 +218,7 @@ async fn run(
                 None => return Ok(()),
             },
             Some(accepted) = accepted.recv() => engine.welcome(accepted),
+            Some(news) = news.recv() => engine.cloud(news),
             Some(_) = engine.tasks.join_next() => {}
         }
     }
@@ -347,10 +363,158 @@ impl Engine {
         match saved {
             Ok(account) => {
                 (self.emit)(Event::Connected(address));
+                let entry =
+                    cloud::remember(&account.address, &account.server, account.sender.as_ref());
+                if cloud::upsert(&mut self.remembered, entry) {
+                    self.push_boxes();
+                }
                 self.follow(account, password);
             }
             Err(reason) => (self.emit)(Event::ConnectFailed(ConnectError::Other(reason))),
         }
+    }
+
+    /// Au démarrage : reprend le compte gardé dans le trousseau et relit son profil.
+    fn wake_cloud(&mut self) {
+        let saved = match self.vault.account() {
+            Ok(saved) => saved,
+            Err(error) => {
+                (self.emit)(Event::Failed(error.to_string()));
+                None
+            }
+        };
+        self.cloud = saved.and_then(|text| serde_json::from_str(&text).ok());
+        (self.emit)(Event::Account(self.cloud.clone()));
+        if let Some(info) = self.cloud.clone() {
+            let (connector, news) = (self.connector.clone(), self.cloud_news.clone());
+            self.tasks.spawn(async move {
+                match cloud::profile(&connector, &info).await {
+                    Ok(Some(profile)) => {
+                        let _ = news.send(cloud::News::Profile(profile));
+                    }
+                    Ok(None) => {
+                        let _ = news.send(cloud::News::Lost);
+                    }
+                    // Hors ligne : le compte reste, le profil sera relu au prochain lancement.
+                    Err(_) => {}
+                }
+            });
+        }
+    }
+
+    fn cloud(&mut self, news: cloud::News) {
+        match news {
+            cloud::News::SignedIn(info, profile) => {
+                let saved = serde_json::to_string(&info)
+                    .map_err(|e| e.to_string())
+                    .and_then(|text| self.vault.save_account(&text).map_err(|e| e.to_string()));
+                if let Err(reason) = saved {
+                    (self.emit)(Event::AccountFailed(reason));
+                    return;
+                }
+                self.cloud = Some(info.clone());
+                (self.emit)(Event::Account(Some(info.clone())));
+                self.merge_boxes(&profile);
+                // Un ordinateur neuf reprend les réglages du compte ; sinon, il les y envoie.
+                let local = lock(&self.storage).preferences().unwrap_or_default();
+                let (connector, news) = (self.connector.clone(), self.cloud_news.clone());
+                self.tasks.spawn(async move {
+                    match cloud::preferences(&connector, &info).await {
+                        Ok(Some(remote)) if local == Preferences::default() => {
+                            let _ = news.send(cloud::News::Restore(remote));
+                        }
+                        Ok(_) => {
+                            let _ = cloud::save_preferences(&connector, &info, &local).await;
+                        }
+                        Err(_) => {}
+                    }
+                });
+            }
+            cloud::News::Profile(profile) => self.merge_boxes(&profile),
+            cloud::News::Lost => {
+                self.forget_cloud();
+                (self.emit)(Event::AccountFailed(
+                    "Cet ordinateur a été déconnecté de ton compte Mail Dowze. Reconnecte-toi."
+                        .into(),
+                ));
+            }
+            cloud::News::Restore(preferences) => {
+                if lock(&self.storage).save_preferences(&preferences).is_ok() {
+                    (self.emit)(Event::Restored(preferences));
+                }
+            }
+            cloud::News::Failed(reason) => (self.emit)(Event::AccountFailed(reason)),
+        }
+    }
+
+    fn forget_cloud(&mut self) {
+        self.cloud = None;
+        self.remembered.clear();
+        if let Some(task) = self.pushing.take() {
+            task.abort();
+        }
+        if let Err(error) = self.vault.forget_account() {
+            (self.emit)(Event::Failed(error.to_string()));
+        }
+        (self.emit)(Event::Account(None));
+        (self.emit)(Event::Remembered(Vec::new()));
+    }
+
+    /// Réunit les boîtes du compte et celles de cet ordinateur.
+    fn merge_boxes(&mut self, profile: &serde_json::Value) {
+        self.remembered = cloud::boxes(profile);
+        let mut changed = false;
+        for account in lock(&self.storage).accounts().unwrap_or_default() {
+            let entry = cloud::remember(&account.address, &account.server, account.sender.as_ref());
+            changed |= cloud::upsert(&mut self.remembered, entry);
+        }
+        if changed {
+            self.push_boxes();
+        } else {
+            self.show_remembered();
+        }
+    }
+
+    /// Boîtes du compte qui ne sont pas encore connectées ici.
+    fn show_remembered(&self) {
+        let here: Vec<Address> = lock(&self.storage)
+            .accounts()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|a| a.address)
+            .collect();
+        let missing = self
+            .remembered
+            .iter()
+            .filter(|b| !here.contains(&b.address))
+            .cloned()
+            .collect();
+        (self.emit)(Event::Remembered(missing));
+    }
+
+    fn push_boxes(&mut self) {
+        self.show_remembered();
+        let Some(info) = self.cloud.clone() else {
+            return;
+        };
+        let (connector, boxes) = (self.connector.clone(), self.remembered.clone());
+        self.tasks.spawn(async move {
+            let _ = cloud::save_boxes(&connector, &info, &boxes).await;
+        });
+    }
+
+    fn push_preferences(&mut self, preferences: Preferences) {
+        let Some(info) = self.cloud.clone() else {
+            return;
+        };
+        if let Some(task) = self.pushing.take() {
+            task.abort();
+        }
+        let connector = self.connector.clone();
+        self.pushing = Some(self.tasks.spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+            let _ = cloud::save_preferences(&connector, &info, &preferences).await;
+        }));
     }
 
     fn execute(&mut self, command: Command) {
@@ -386,6 +550,43 @@ impl Engine {
                 self.vault
                     .forget_password(&address)
                     .map_err(|e| e.to_string())?;
+                // Retirée ici, elle est aussi oubliée par le compte.
+                let before = self.remembered.len();
+                self.remembered.retain(|b| b.address != address);
+                if self.remembered.len() != before {
+                    self.push_boxes();
+                }
+            }
+            Command::SignIn {
+                server,
+                email,
+                password,
+                name,
+                create,
+            } => {
+                let (connector, news) = (self.connector.clone(), self.cloud_news.clone());
+                self.tasks.spawn(async move {
+                    let _ = news.send(
+                        match cloud::sign_in(&connector, &server, &email, &password, &name, create)
+                            .await
+                        {
+                            Ok((info, profile)) => cloud::News::SignedIn(info, profile),
+                            Err(reason) => cloud::News::Failed(reason),
+                        },
+                    );
+                });
+            }
+            Command::SignOut => {
+                if let Some(info) = self.cloud.take() {
+                    let connector = self.connector.clone();
+                    self.tasks
+                        .spawn(async move { cloud::sign_out(&connector, &info).await });
+                }
+                self.forget_cloud();
+            }
+            Command::ForgetRemembered(address) => {
+                self.remembered.retain(|b| b.address != address);
+                self.push_boxes();
             }
             Command::Snapshot => {
                 let storage = lock(&self.storage);
@@ -503,9 +704,12 @@ impl Engine {
                     files,
                 });
             }
-            Command::Save(preferences) => lock(&self.storage)
-                .save_preferences(&preferences)
-                .map_err(text)?,
+            Command::Save(preferences) => {
+                lock(&self.storage)
+                    .save_preferences(&preferences)
+                    .map_err(text)?;
+                self.push_preferences(preferences);
+            }
             Command::Load { message, index } => self.file(message, index, false)?,
             Command::Download { message, index } => self.file(message, index, true)?,
         }

@@ -10,8 +10,9 @@ Mail Dowze est un workspace Cargo. Chaque crate a un seul rôle, et l'interface 
 | `crates/storage` | Base SQLite chiffrée, et mots de passe dans le trousseau du système |
 | `crates/mail` | Connexion aux boîtes (IMAP), synchronisation, envoi (SMTP) |
 | `crates/ui` | Écrans Dioxus |
-| `crates/bridge` | Pont du téléphone : petite app web servie en HTTPS sur le réseau local |
+| `crates/bridge` | Pont du téléphone : app web, relais chiffré de bout en bout par le compte, et accès direct sur le Wi-Fi |
 | `apps/desktop` | Fenêtre native, reliée au moteur mail |
+| `apps/serveur` | Serveur de dmail.dowze.ch : site, comptes, réglages, relais du téléphone (workspace Cargo à part, PostgreSQL) |
 
 ## Le trajet d'un mail
 
@@ -40,6 +41,15 @@ Ils tournent sur deux fils séparés et s'échangent des messages définis dans 
 
 - `Command` : ce que l'interface demande (connecter une boîte, marquer comme lu, ouvrir un fichier) ;
 - `Event` : ce que le moteur annonce (nouveaux messages, état d'une boîte, échec).
+
+## Le compte et le serveur
+
+`apps/serveur` (axum, sqlx, PostgreSQL) sert le site, les comptes et le relais. Il a son propre workspace Cargo : sqlx et rusqlite ne peuvent pas se partager la bibliothèque SQLite.
+
+- **Comptes** : mot de passe haché avec Argon2id ; session par cookie `HttpOnly` pour le navigateur, jeton (dont le serveur ne garde que l'empreinte SHA-256) pour l'ordinateur.
+- **Ce que garde le compte** : réglages et contacts (`Preferences` en JSON), et pour chaque boîte son adresse, son service et ses serveurs. Le serveur refuse des réglages qui contiendraient un mot de passe. Le moteur (`crates/mail/src/cloud.rs`) envoie les réglages quelques secondes après un changement ; un ordinateur neuf reprend ceux du compte.
+- **Relais** (`/api/relais`, WebSocket) : l'ordinateur s'y connecte avec son jeton, le téléphone avec sa session ; le serveur transmet des messages qu'il ne peut pas lire. Le protocole est décrit dans [TELEPHONE.md](TELEPHONE.md).
+- **Mise en ligne** : image Docker (`apps/serveur/Dockerfile`), base PostgreSQL séparée, derrière le proxy HTTPS de l'hébergement.
 
 ## Choix importants
 

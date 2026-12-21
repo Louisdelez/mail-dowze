@@ -4,6 +4,7 @@ mod accounts;
 mod app;
 mod backend;
 mod chrome;
+mod cloud;
 mod composer;
 mod format;
 mod icons;

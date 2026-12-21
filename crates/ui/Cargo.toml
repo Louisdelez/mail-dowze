@@ -14,3 +14,4 @@ futures-util = "0.3"
 dioxus = { workspace = true, features = ["lib"] }
 maildowze-core.workspace = true
 serde.workspace = true
+serde_json.workspace = true

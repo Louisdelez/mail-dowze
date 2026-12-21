@@ -70,6 +70,90 @@ pub async fn fetch_raw(
     read(&reply)
 }
 
+/// Appel au serveur du compte Mail Dowze : méthode, jeton de l'ordinateur et corps JSON.
+///
+/// En `http://`, seulement vers cet ordinateur (essais) : le jeton ne passe jamais en clair ailleurs.
+pub async fn call(
+    connector: &Connector,
+    method: &str,
+    url: &str,
+    token: Option<&str>,
+    body: Option<&Value>,
+) -> Result<(u16, Value), Failure> {
+    let wrong = || Failure::Local(format!("Adresse incorrecte : {url}"));
+    let (secure, rest) = match (url.strip_prefix("https://"), url.strip_prefix("http://")) {
+        (Some(rest), _) => (true, rest),
+        (None, Some(rest)) => (false, rest),
+        _ => return Err(wrong()),
+    };
+    let (authority, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+    let (host, port) = match authority.rsplit_once(':') {
+        Some((host, port)) => (host, port.parse().map_err(|_| wrong())?),
+        None => (authority, if secure { 443 } else { 80 }),
+    };
+    let path = if path.is_empty() { "/" } else { path };
+    let content = body.map(Value::to_string).unwrap_or_default();
+    let mut request = format!(
+        "{method} {path} HTTP/1.1\r\nHost: {authority}\r\nUser-Agent: Mail-Dowze\r\n\
+         Accept: application/json\r\nConnection: close\r\n"
+    );
+    if let Some(token) = token {
+        request.push_str(&format!("Authorization: Bearer {token}\r\n"));
+    }
+    if body.is_some() {
+        request.push_str(&format!(
+            "Content-Type: application/json\r\nContent-Length: {}\r\n",
+            content.len()
+        ));
+    }
+    request.push_str("\r\n");
+    request.push_str(&content);
+    let mut reply = Vec::new();
+    let exchange = async {
+        if secure {
+            let server = Server {
+                host: host.to_owned(),
+                port,
+                security: Security::Tls,
+                username: None,
+            };
+            let mut stream = connector.reach(&server, Protocol::Smtp).await?;
+            stream
+                .write_all(request.as_bytes())
+                .await
+                .map_err(network)?;
+            let _ = stream.read_to_end(&mut reply).await;
+        } else {
+            if !matches!(host, "localhost" | "127.0.0.1" | "[::1]") {
+                return Err(Failure::Local(
+                    "Le serveur du compte doit être en https.".into(),
+                ));
+            }
+            let mut stream = tokio::net::TcpStream::connect((host.trim_matches(['[', ']']), port))
+                .await
+                .map_err(network)?;
+            stream
+                .write_all(request.as_bytes())
+                .await
+                .map_err(network)?;
+            let _ = stream.read_to_end(&mut reply).await;
+        }
+        Ok(())
+    };
+    tokio::time::timeout(Duration::from_secs(30), exchange)
+        .await
+        .map_err(|_| Failure::Network("Le serveur Mail Dowze ne répond pas".into()))??;
+    let (code, content) = read(&reply)?;
+    Ok((
+        code,
+        serde_json::from_slice(&content).unwrap_or(Value::Null),
+    ))
+}
+
+fn network(error: std::io::Error) -> Failure {
+    Failure::Network(error.to_string())
+}
+
 fn read(reply: &[u8]) -> Result<(u16, Vec<u8>), Failure> {
     let garbled = || Failure::Garbled("Réponse illisible du service".into());
     let split = reply

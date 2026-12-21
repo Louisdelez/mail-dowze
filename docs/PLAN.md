@@ -299,17 +299,17 @@ Tous les mails de chaque boîte connectée sont dans l'app : **tout l'historique
 
 Construit dans `crates/bridge` (voir [TELEPHONE.md](TELEPHONE.md)) :
 
-1. Dans les réglages, l'utilisateur active **Accès depuis le téléphone**. Éteint par défaut.
-2. Le PC sert une petite app web (PWA) en HTTPS sur le réseau local, avec un certificat qu'il fabrique lui-même. Son empreinte s'affiche pour la comparer sur le téléphone.
-3. Le PC affiche un QR code avec un code de 8 chiffres à usage unique. Le téléphone le scanne et reçoit un jeton ; le PC n'en garde que l'empreinte.
-4. Le téléphone affiche les conversations et envoie par le PC. Il est prévenu de chaque nouveauté.
-5. **Retirer l'accès à tous les téléphones** les coupe aussitôt.
+1. L'app demande un **compte Mail Dowze** (site [dmail.dowze.ch](https://dmail.dowze.ch), serveur `apps/serveur`). Le compte garde les réglages et la liste des boîtes, jamais leurs mots de passe ni les mails.
+2. Dans les réglages, l'utilisateur active **Accès depuis le téléphone**. Éteint par défaut.
+3. Le PC se connecte au relais de dmail.dowze.ch et affiche un QR code avec sa clé publique et un secret à usage unique. Le téléphone ouvre l'app web (PWA installable), se connecte au même compte et s'associe.
+4. Les échanges sont chiffrés de bout en bout entre le téléphone et le PC : le relais ne peut pas les lire.
+5. Le téléphone affiche les conversations et envoie par le PC, de partout. Il est prévenu de chaque nouveauté.
+6. En option, le PC sert aussi l'app directement sur le Wi-Fi de la maison.
+7. **Retirer l'accès à tous les téléphones** les coupe aussitôt.
 
 **Le PC doit être allumé, avec Mail Dowze ouvert (même fenêtre fermée).**
 
-Hors de la maison : plutôt qu'un pont public à héberger, un réseau privé comme Tailscale donne une vraie adresse HTTPS sans rien ouvrir sur Internet. C'est la personne qui l'installe ; le projet ne publie aucun service en ligne.
-
-Pas encore fait : photos, fichiers et vocaux depuis le téléphone, notifications sur le téléphone, chiffrement de bout en bout à travers un pont public.
+Pas encore fait : photos, fichiers et vocaux depuis le téléphone, notifications sur le téléphone, essai sur un vrai iPhone et un vrai Android.
 
 ### Organisation du workspace Cargo
 
@@ -318,29 +318,26 @@ Mail Dowze/
 ├── Cargo.toml
 ├── apps/
 │   ├── desktop/      app native Mac, Windows, Linux
-│   ├── web/          PWA (étape 10)
-│   └── bridge/       pont HTTPS (étape 10)
+│   └── serveur/      site dmail.dowze.ch, comptes, relais (workspace à part)
 └── crates/
     ├── core/         correspondants, regroupement, règles
-    ├── ui/           écrans partagés entre l'app native et la PWA
-    ├── mail/         IMAP, puis SMTP (étape 4) et OAuth2 (étape 7)
+    ├── ui/           écrans de l'app native
+    ├── mail/         IMAP, SMTP, OAuth2, compte Mail Dowze
     ├── extract/      mail vers message
     ├── trust/        authentification des expéditeurs
-    ├── storage/      base locale chiffrée, mots de passe dans le trousseau
-    └── server/       mode serveur (étape 10)
+    ├── storage/      base locale chiffrée, secrets dans le trousseau
+    └── bridge/       app web du téléphone, relais chiffré, pont Wi-Fi
 ```
-
-Chaque élément est créé à son étape, pas avant.
 
 ### Protection des données
 
-- Les mails restent sur le PC et dans la boîte d'origine. Aucun serveur de Mail Dowze ne les stocke.
+- Les mails restent sur le PC et dans la boîte d'origine. Le serveur de Mail Dowze ne les reçoit jamais : il garde seulement le compte, les réglages et la liste des boîtes (sans mot de passe), et relaie le téléphone sans pouvoir lire.
 - La base est chiffrée, avec une clé conservée dans le trousseau du système.
 - La boîte d'origine reste la référence : perdre le PC ne fait perdre aucun mail. Les contacts et regroupements pourront être exportés.
 
 ## 11. Étapes
 
-**Où on en est, le 20 décembre 2026 (soir) :** toutes les étapes ont leur code, testé sur un serveur mail local (`scripts/essai-serveur.sh`) et par les contrôles automatiques sur macOS, Windows et Linux. Rien n'a encore été essayé avec une vraie boîte Gmail, Outlook, iCloud ou Proton, ni sur un vrai Windows, un vrai Linux ou un vrai téléphone. Ce qui reste demande des comptes ou des paiements : enregistrer Mail Dowze chez Google et Microsoft ([OAUTH.md](OAUTH.md)), signer les installateurs ([INSTALLER.md](INSTALLER.md)), audit et textes légaux ([PUBLICATION.md](PUBLICATION.md)).
+**Où on en est, le 21 décembre 2026 :** comptes Mail Dowze et relais chiffré du téléphone ajoutés, site sur dmail.dowze.ch.  toutes les étapes ont leur code, testé sur un serveur mail local (`scripts/essai-serveur.sh`) et par les contrôles automatiques sur macOS, Windows et Linux. Rien n'a encore été essayé avec une vraie boîte Gmail, Outlook, iCloud ou Proton, ni sur un vrai Windows, un vrai Linux ou un vrai téléphone. Ce qui reste demande des comptes ou des paiements : enregistrer Mail Dowze chez Google et Microsoft ([OAUTH.md](OAUTH.md)), signer les installateurs ([INSTALLER.md](INSTALLER.md)), audit et textes légaux ([PUBLICATION.md](PUBLICATION.md)).
 
 | Étape | Contenu | Terminé quand | État |
 |---|---|---|---|
@@ -354,7 +351,7 @@ Chaque élément est créé à son étape, pas avant.
 | 7. Gmail, Outlook, Proton | Connexions OAuth2, Proton par Bridge | Tous les mails passés sont présents et les nouveaux arrivent seuls | 🟡 code prêt, inscription chez Google et Microsoft à faire |
 | 8. Vraie app | Notifications, icône près de l'horloge, démarrage automatique, installateurs et mises à jour | Installée et utilisée sur un Mac, un Windows et un Linux | 🟡 installateurs non signés, essayés seulement sur Mac |
 | 9. Badge bleu | Certificats de marque, base signée, console, liste de départ d'environ 100 entreprises | Apple reçoit son badge par certificat et Facebook par notre base ; mise à jour et révocation visibles dans l'app | 🟡 base signée de 116 entreprises ; certificats de marque (BIMI) pas encore lus |
-| 10. PC serveur et PWA | Mode serveur, pont, QR code, PWA, notifications | Validé sur un vrai iPhone, un Android et un autre PC, hors de la maison | 🟡 réseau local, texte seulement |
+| 10. PC serveur et PWA | Compte, relais chiffré de bout en bout, QR code, PWA, notifications | Validé sur un vrai iPhone, un Android et un autre PC, hors de la maison | 🟡 de partout par le compte, texte seulement ; pas encore essayé sur un vrai téléphone |
 | 11. Ouverture | Audit, vérification Google, textes légaux | Des utilisateurs extérieurs peuvent l'installer | ⬜ voir PUBLICATION.md |
 
 **Première version pour toi : étapes 0 à 8.** Tant que l'étape 6 n'est pas faite, l'app reste réservée aux essais.

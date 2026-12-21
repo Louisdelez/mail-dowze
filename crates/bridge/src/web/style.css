@@ -47,6 +47,8 @@ form.composer button:disabled { opacity: .35; }
 .no-reply { padding: 12px 16px calc(env(safe-area-inset-bottom) + 12px); text-align: center; color: var(--soft); font-size: 14px; border-top: .5px solid var(--line); }
 .pair { margin: auto; width: min(100%, 360px); padding: 24px; display: flex; flex-direction: column; gap: 14px; text-align: center; }
 .pair h1 { font-size: 28px; }
+.link { color: var(--mine); font-size: 15px; padding: 6px; text-decoration: none; }
+.pair input.field { font-size: 17px; letter-spacing: 0; text-align: left; }
 .pair input { text-align: center; font-size: 28px; letter-spacing: 6px; padding: 12px; border-radius: 14px; background: var(--fill); }
 .prominent { padding: 13px; border-radius: 14px; background: var(--mine); color: #fff; font-weight: 600; }
 .error { color: var(--red); }

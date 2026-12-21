@@ -15,8 +15,8 @@ pub use inbox::{
     Contact, ConversationKey, ConversationView, Inbox, Kind, LinkError, Preferences, Settings,
 };
 pub use link::{
-    Command, ConnectError, Event, Outgoing, OutgoingFile, Password, Security, Server, Status,
-    UNDO_SECONDS,
+    AccountInfo, Command, ConnectError, Event, Outgoing, OutgoingFile, Password, RememberedBox,
+    Security, Server, Status, UNDO_SECONDS,
 };
 pub use message::{Attachment, AuthStatus, Delivery, Direction, Link, MediaKind, Message, Origin};
 pub use provider::{Access, OAuth, Provider};

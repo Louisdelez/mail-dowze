@@ -2,7 +2,7 @@
 
 **Tes mails, comme une messagerie.** Mail Dowze se connecte à tes boîtes mail et les affiche comme WhatsApp, Signal ou iMessage : une personne, une conversation.
 
-[Read this in English](README.en.md) · [Plan du projet](docs/PLAN.md) · [Architecture](docs/ARCHITECTURE.md) · [Développer](docs/DEVELOPPEMENT.md)
+**Site : [dmail.dowze.ch](https://dmail.dowze.ch)** · [Read this in English](README.en.md) · [Plan du projet](docs/PLAN.md) · [Architecture](docs/ARCHITECTURE.md) · [Développer](docs/DEVELOPPEMENT.md)
 
 > [!WARNING]
 > Projet en cours de construction, pas encore prêt pour un usage quotidien. L'app lit et envoie les mails, mais elle n'a encore été essayée qu'avec des boîtes de test. Les installateurs ne sont pas encore signés : macOS et Windows avertissent à la première ouverture ([docs/INSTALLER.md](docs/INSTALLER.md)).
@@ -13,7 +13,8 @@
 - **Des bulles de texte et des pièces jointes**, sans la mise en page des mails.
 - **Aucun dossier spam.** Les inconnus arrivent dans « Demandes », où tu les ajoutes ou les bloques.
 - **L'app avertit, tu décides.** Un expéditeur dont l'identité n'est pas prouvée est signalé et gardé à part.
-- **Tes mails restent chez toi.** L'app parle directement à ta boîte, sans serveur intermédiaire.
+- **Tes mails restent chez toi.** L'app parle directement à ta boîte. Ton compte Mail Dowze garde seulement tes réglages et la liste de tes boîtes, jamais leurs mots de passe ni tes mails ([confidentialité](docs/CONFIDENTIALITE.md)).
+- **Ton téléphone, de partout.** Il joint ton ordinateur par ton compte, chiffré de bout en bout.
 
 ## Ce qui marche
 
@@ -37,7 +38,9 @@
 | Annonce des nouvelles versions | ✅ |
 | Installateurs Mac, Windows et Linux ([docs/INSTALLER.md](docs/INSTALLER.md)) | ✅ non signés |
 | Badge bleu : 116 entreprises dans une liste signée ([docs/BADGE.md](docs/BADGE.md)) | ✅ |
-| Accès depuis le téléphone, servi par l'ordinateur ([docs/TELEPHONE.md](docs/TELEPHONE.md)) | ✅ texte seulement |
+| Compte Mail Dowze : réglages, contacts et boîtes retrouvés sur un nouvel ordinateur | ✅ |
+| Accès depuis le téléphone, de partout, chiffré de bout en bout ([docs/TELEPHONE.md](docs/TELEPHONE.md)) | ✅ texte seulement, pas encore essayé sur un vrai téléphone |
+| Site [dmail.dowze.ch](https://dmail.dowze.ch) : compte, téléchargements, app web | ✅ ([serveur](apps/serveur)) |
 
 La synchronisation est testée sur un serveur mail local. Les grands services (Gmail, iCloud, Yahoo, Infomaniak, GMX, Bluewin, Proton par Bridge) sont prévus dans l'app, mais leur test complet reste à faire.
 
@@ -53,7 +56,7 @@ scripts/app-mac.sh --release
 open "target/release/Mail Dowze.app"
 ```
 
-Le bouton **Essayer avec de faux messages** montre l'app sans connecter de boîte. Pour Linux, Windows et les tests, voir [Développer](docs/DEVELOPPEMENT.md).
+Au premier lancement, l'app demande de se connecter à un compte Mail Dowze, ou d'en créer un. Le bouton **Essayer avec de faux messages** montre l'app sans compte ni boîte. Pour Linux, Windows et les tests, voir [Développer](docs/DEVELOPPEMENT.md).
 
 Gmail, iCloud et Yahoo demandent un mot de passe d'application. L'app indique où le créer.
 

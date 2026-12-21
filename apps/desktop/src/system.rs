@@ -244,8 +244,17 @@ pub fn remember_commands(commands: UnboundedSender<Command>) {
     let _ = COMMANDS.set(commands);
 }
 
+/// Compte de cet ordinateur, pour le relais du téléphone.
+static ACCOUNT: std::sync::Mutex<Option<maildowze_core::AccountInfo>> = std::sync::Mutex::new(None);
+
 /// Le pont suit ce que le moteur annonce.
 pub fn observe(event: &Event) {
+    if let Event::Account(info) = event {
+        *ACCOUNT.lock().unwrap_or_else(|e| e.into_inner()) = info.clone();
+        if let Some(bridge) = bridge().as_mut() {
+            follow_account(bridge);
+        }
+    }
     if let Some(bridge) = bridge().as_ref() {
         bridge.observe(event);
     }
@@ -258,33 +267,68 @@ pub fn observe_command(command: &Command) {
     }
 }
 
+/// Relais allumé avec le compte, éteint sans compte.
+fn follow_account(bridge: &mut Bridge) {
+    let account = ACCOUNT.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    match account {
+        Some(info) => {
+            let config = maildowze_bridge::RelayConfig {
+                server: info.server,
+                token: info.token,
+                name: maildowze_mail::computer_name(),
+            };
+            if let Err(reason) = bridge.start_relay(config) {
+                eprintln!("Relais du téléphone : {reason}");
+            }
+        }
+        None => bridge.stop_relay(),
+    }
+}
+
 pub fn phone(request: PhoneRequest) -> PhoneState {
     let mut error = None;
     match request {
         PhoneRequest::Read => {}
-        PhoneRequest::Enable(false) => *bridge() = None,
-        PhoneRequest::Enable(true) if bridge().is_none() => {
-            let Some(commands) = COMMANDS.get().cloned() else {
-                return PhoneState::default();
-            };
-            let config = maildowze_bridge::Config {
-                data: crate::config().data.join("telephone"),
-                listen: ([0, 0, 0, 0], 0).into(),
-                plain: false,
-            };
-            match Bridge::start(config, commands.clone()) {
-                Ok(started) => {
-                    *bridge() = Some(started);
-                    // Le pont reçoit tout le contenu une première fois.
-                    let _ = commands.send(Command::Snapshot);
+        PhoneRequest::Enable { on: false, .. } => *bridge() = None,
+        PhoneRequest::Enable { on: true, lan } => {
+            let mut guard = bridge();
+            if guard.is_none() {
+                let Some(commands) = COMMANDS.get().cloned() else {
+                    return PhoneState::default();
+                };
+                match Bridge::new(crate::config().data.join("telephone"), commands.clone()) {
+                    Ok(started) => {
+                        *guard = Some(started);
+                        // Le pont reçoit tout le contenu une première fois.
+                        let _ = commands.send(Command::Snapshot);
+                    }
+                    Err(reason) => error = Some(reason),
                 }
-                Err(reason) => error = Some(reason),
+            }
+            if let Some(bridge) = guard.as_mut() {
+                follow_account(bridge);
+                if lan && !bridge.has_lan() {
+                    let config = maildowze_bridge::Config {
+                        data: crate::config().data.join("telephone"),
+                        listen: ([0, 0, 0, 0], 0).into(),
+                        plain: false,
+                    };
+                    if let Err(reason) = bridge.start_lan(config) {
+                        error = Some(reason);
+                    }
+                } else if !lan {
+                    bridge.stop_lan();
+                }
             }
         }
-        PhoneRequest::Enable(true) => {}
         PhoneRequest::NewCode => {
             if let Some(bridge) = bridge().as_ref() {
                 bridge.new_code();
+            }
+        }
+        PhoneRequest::NewLink => {
+            if let Some(bridge) = bridge().as_ref() {
+                bridge.new_relay_link();
             }
         }
         PhoneRequest::ForgetDevices => {
@@ -301,21 +345,32 @@ pub fn phone(request: PhoneRequest) -> PhoneState {
         };
     };
     let status = bridge.status();
-    let qr = status
-        .code
-        .as_ref()
-        .and_then(|code| maildowze_bridge::qr_svg(&format!("{}/#code={code}", status.address)));
+    let relay = status.relay.clone().unwrap_or_default();
+    let mut devices: Vec<(String, String)> = status
+        .devices
+        .into_iter()
+        .map(|d| (d.name, d.since))
+        .collect();
+    devices.extend(
+        relay
+            .devices
+            .iter()
+            .map(|d| (d.nom.clone(), d.depuis.clone())),
+    );
     PhoneState {
         on: true,
+        relay: status.relay.is_some(),
+        relay_connected: relay.connected,
+        link_qr: relay.link.as_deref().and_then(maildowze_bridge::qr_svg),
+        link: relay.link,
+        relay_error: relay.error,
+        lan: bridge.has_lan(),
         address: status.address,
         code: status.code,
-        qr,
+        // Sur le Wi-Fi, le code se tape : le QR code reste celui du compte.
+        qr: None,
         fingerprint: status.fingerprint,
-        devices: status
-            .devices
-            .into_iter()
-            .map(|d| (d.name, d.since))
-            .collect(),
+        devices,
         error,
     }
 }

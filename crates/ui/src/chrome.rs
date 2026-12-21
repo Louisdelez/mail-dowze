@@ -20,8 +20,15 @@ pub struct WindowChrome {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum PhoneRequest {
     Read,
-    Enable(bool),
+    /// Accès allumé ou non ; `lan` : aussi directement sur le Wi-Fi.
+    Enable {
+        on: bool,
+        lan: bool,
+    },
+    /// Code d'association pour le Wi-Fi.
     NewCode,
+    /// Lien d'association par le compte (QR code).
+    NewLink,
     ForgetDevices,
 }
 
@@ -29,7 +36,16 @@ pub enum PhoneRequest {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PhoneState {
     pub on: bool,
-    /// Adresse à ouvrir sur le téléphone.
+    /// Accès par le compte : il faut être connecté.
+    pub relay: bool,
+    pub relay_connected: bool,
+    /// Lien d'association par le compte, et son QR code.
+    pub link: Option<String>,
+    pub link_qr: Option<String>,
+    pub relay_error: Option<String>,
+    /// Accès direct sur le Wi-Fi.
+    pub lan: bool,
+    /// Adresse à ouvrir sur le téléphone, sur le Wi-Fi.
     pub address: String,
     pub code: Option<String>,
     /// QR code (SVG) de l'adresse, avec le code quand il y en a un.

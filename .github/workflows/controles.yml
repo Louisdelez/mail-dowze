@@ -42,3 +42,28 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Tests
         run: cargo test --workspace --locked
+
+  serveur:
+    # Serveur de dmail.dowze.ch : workspace Cargo à part (apps/serveur).
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: apps/serveur
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy,rustfmt
+          rustup default stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/serveur
+      - name: Mise en forme
+        run: cargo fmt --check
+      - name: Clippy
+        run: cargo clippy --all-targets --locked -- -D warnings
+      - name: Tests
+        run: cargo test --locked
+      - name: Image Docker
+        working-directory: .
+        run: docker build -f apps/serveur/Dockerfile -t mail-dowze-serveur:essai .

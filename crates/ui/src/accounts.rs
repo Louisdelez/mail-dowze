@@ -1,11 +1,13 @@
 use dioxus::prelude::*;
 use maildowze_core::provider::{FEATURED, PROVIDERS};
 use maildowze_core::{
-    Access, Address, Command, ConnectError, OAuth, Password, Provider, Security, Server, Status,
+    Access, Address, Command, ConnectError, OAuth, Password, Provider, RememberedBox, Security,
+    Server, Status,
 };
 
 use crate::chrome::DragArea;
 use crate::chrome::{PhoneRequest, WindowChrome};
+use crate::cloud::{CloudSection, server_host};
 use crate::format::number;
 use crate::icons::{BACK, BUBBLES, CHECK, CHEVRON, FORWARD, GEAR, Icon, PLUS, ProviderMark, TRAY};
 use crate::state::{Attempt, Pane, State};
@@ -189,6 +191,7 @@ pub fn Accounts() -> Element {
                     a { href: "{page}", "Le télécharger" }
                 }
             }
+            CloudSection {}
             Settings {}
             label { class: "group field",
                 h3 { "Ton nom, tel que les destinataires le voient" }
@@ -249,11 +252,19 @@ fn Settings() -> Element {
                     on: settings.phone,
                     toggle: move |on| {
                         change(|s, on| s.phone = on, on);
-                        chrome.phone.call(PhoneRequest::Enable(on));
+                        chrome.phone.call(PhoneRequest::Enable { on, lan: settings.phone_lan });
                     },
                 }
                 if settings.phone {
-                    Phone { chrome }
+                    Phone { chrome, lan: settings.phone_lan }
+                    Switch {
+                        label: "Aussi directement sur le Wi-Fi de la maison",
+                        on: settings.phone_lan,
+                        toggle: move |lan| {
+                            change(|s, lan| s.phone_lan = lan, lan);
+                            chrome.phone.call(PhoneRequest::Enable { on: true, lan });
+                        },
+                    }
                 }
             }
             Switch {
@@ -265,73 +276,121 @@ fn Settings() -> Element {
     }
 }
 
-/// Associer un téléphone : il ouvre l'app servie par ce PC, sur le même réseau.
+/// Associer un téléphone : par le compte, de partout, et en option sur le Wi-Fi.
 #[component]
-fn Phone(chrome: WindowChrome) -> Element {
+fn Phone(chrome: WindowChrome, lan: bool) -> Element {
+    let state = use_context::<State>();
     let mut phone = use_signal(|| chrome.phone.call(PhoneRequest::Read));
-    // Le PC démarre le pont un instant après l'activation : on relit son état.
+    let mut copied = use_signal(|| false);
+    // Le pont démarre et se connecte au relais un instant après : on relit son état.
     use_future(move || async move {
-        for _ in 0..20 {
-            if phone.peek().on || phone.peek().error.is_some() {
-                break;
-            }
-            let pause = document::eval("await new Promise((r) => setTimeout(r, 250)); return true");
+        loop {
+            let pause =
+                document::eval("await new Promise((r) => setTimeout(r, 1000)); return true");
             if pause.join::<bool>().await.is_err() {
                 return;
             }
-            phone.set(chrome.phone.call(PhoneRequest::Read));
+            let fresh = chrome.phone.call(PhoneRequest::Read);
+            if *phone.peek() != fresh {
+                phone.set(fresh);
+            }
         }
     });
-    let state = phone.read().clone();
-    let short_print: String = state.fingerprint.chars().take(11).collect();
+    let current = phone.read().clone();
+    let signed_in = state.cloud.read().info.is_some();
+    let short_print: String = current.fingerprint.chars().take(11).collect();
+    let host = server_host();
     rsx! {
         div { class: "phone",
-            if let Some(error) = &state.error {
+            if let Some(error) = &current.error {
                 p { class: "error", role: "alert", "{error}" }
-            } else if state.on {
+            }
+            if !signed_in {
+                p { class: "soft", "Connecte-toi à ton compte Mail Dowze pour ouvrir tes mails sur ton téléphone, de partout." }
+            } else if !current.on {
+                p { class: "soft", "Démarrage…" }
+            } else {
                 p { class: "soft",
-                    "Sur le même Wi-Fi, ouvre "
-                    strong { "{state.address}" }
-                    " avec ton téléphone, ou scanne le code."
-                }
-                if let (Some(code), Some(qr)) = (&state.code, &state.qr) {
-                    div { class: "qr", dangerous_inner_html: "{qr}" }
-                    p { class: "pairing-code", "aria-label": "Code d'association",
-                        "{code}"
+                    if current.relay_connected {
+                        "Ton téléphone joint cet ordinateur par ton compte, de partout. La connexion est chiffrée de bout en bout : {host} ne peut pas lire tes messages."
+                    } else if let Some(error) = &current.relay_error {
+                        "Connexion au compte impossible pour l'instant ({error}). Nouvel essai automatique."
+                    } else {
+                        "Connexion à {host}…"
                     }
-                    p { class: "soft", "Valable 10 minutes, pour un seul téléphone." }
+                }
+                if let (Some(link), Some(qr)) = (&current.link, &current.link_qr) {
+                    div { class: "qr", dangerous_inner_html: "{qr}" }
+                    p { class: "soft",
+                        "Scanne ce code avec l'appareil photo du téléphone, puis connecte-toi avec ton compte. Valable 10 minutes, pour un seul appareil."
+                    }
+                    button {
+                        class: "plain",
+                        onclick: {
+                            let link = link.clone();
+                            move |_| {
+                                let link = link.clone();
+                                async move {
+                                    let text = serde_json::to_string(&link).unwrap_or_default();
+                                    let copy = document::eval(&format!(
+                                        "await navigator.clipboard.writeText({text}); return true"
+                                    ));
+                                    copied.set(copy.join::<bool>().await.is_ok());
+                                }
+                            }
+                        },
+                        if copied() { "Lien copié" } else { "Copier le lien, pour un autre ordinateur" }
+                    }
                 } else {
                     button {
                         class: "capsule prominent",
+                        disabled: !current.relay_connected,
                         onclick: move |_| {
-                            chrome.phone.call(PhoneRequest::NewCode);
+                            chrome.phone.call(PhoneRequest::NewLink);
+                            copied.set(false);
                             phone.set(chrome.phone.call(PhoneRequest::Read));
                         },
                         "Associer un téléphone"
                     }
                 }
+            }
+            if lan && current.lan {
                 p { class: "soft",
-                    "Le téléphone avertira que la connexion n'est pas reconnue : le certificat est fabriqué par cet ordinateur. Elle reste chiffrée. Vérifie que son empreinte commence par "
+                    "Sur le même Wi-Fi, ton téléphone peut aussi ouvrir "
+                    strong { "{current.address}" }
+                    if let Some(code) = &current.code {
+                        " avec le code "
+                        strong { class: "pairing-code-inline", "{code}" }
+                    }
+                    ". Il avertira que la connexion n'est pas reconnue : vérifie que l'empreinte commence par "
                     strong { "{short_print}" }
                     "."
                 }
-                if !state.devices.is_empty() {
-                    ul { class: "devices",
-                        for (name , since) in state.devices.iter() {
-                            li { "{name} " small { "depuis le {since}" } }
-                        }
-                    }
+                if current.code.is_none() {
                     button {
-                        class: "plain destructive-text",
+                        class: "plain",
                         onclick: move |_| {
-                            chrome.phone.call(PhoneRequest::ForgetDevices);
+                            chrome.phone.call(PhoneRequest::NewCode);
                             phone.set(chrome.phone.call(PhoneRequest::Read));
                         },
-                        "Retirer l'accès à tous les téléphones"
+                        "Code pour le Wi-Fi"
                     }
                 }
-            } else {
-                p { class: "soft", "Démarrage…" }
+            }
+            if !current.devices.is_empty() {
+                ul { class: "devices",
+                    for (name , since) in current.devices.iter() {
+                        li { "{name} " small { "depuis le {since}" } }
+                    }
+                }
+                button {
+                    class: "plain destructive-text",
+                    onclick: move |_| {
+                        chrome.phone.call(PhoneRequest::ForgetDevices);
+                        phone.set(chrome.phone.call(PhoneRequest::Read));
+                    },
+                    "Retirer l'accès à tous les téléphones"
+                }
             }
         }
     }
@@ -526,9 +585,44 @@ enum Service {
 fn ServiceChoice() -> Element {
     let mut state = use_context::<State>();
     let mut chosen = use_signal(|| None::<Service>);
+    // Boîte retenue par le compte, à reconnecter : ses réglages sont repris.
+    let mut preset = use_signal(|| None::<RememberedBox>);
 
     let Some(service) = chosen() else {
+        let remembered = state.remembered.read().clone();
         return rsx! {
+            if !remembered.is_empty() {
+                section { class: "group remembered",
+                    h3 { "Boîtes de ton compte à reconnecter" }
+                    p { class: "soft", "Leurs mots de passe ne sont jamais gardés par ton compte : écris-les une fois sur cet ordinateur." }
+                    for entry in remembered {
+                        div { key: "{entry.address}", class: "remembered-row",
+                            span { class: "grow", "{entry.address}" }
+                            button {
+                                class: "capsule",
+                                onclick: {
+                                    let entry = entry.clone();
+                                    move |_| {
+                                        let provider = PROVIDERS.iter().find(|p| p.id == entry.service);
+                                        chosen.set(Some(provider.map_or(Service::Other, Service::Known)));
+                                        preset.set(Some(entry.clone()));
+                                    }
+                                },
+                                "Reconnecter"
+                            }
+                            button {
+                                class: "plain destructive-text",
+                                "aria-label": "Oublier {entry.address}",
+                                onclick: {
+                                    let address = entry.address.clone();
+                                    move |_| state.send(Command::ForgetRemembered(address.clone()))
+                                },
+                                "Oublier"
+                            }
+                        }
+                    }
+                }
+            }
             div { class: "services",
                 for provider in &PROVIDERS[..FEATURED] {
                     button {
@@ -571,6 +665,7 @@ fn ServiceChoice() -> Element {
                     onclick: move |_| {
                         state.attempt.set(Attempt::Idle);
                         chosen.set(None);
+                        preset.set(None);
                     },
                     Icon { path: BACK }
                 }
@@ -592,7 +687,7 @@ fn ServiceChoice() -> Element {
                     }
                 },
                 _ => rsx! {
-                    ConnectForm { provider }
+                    ConnectForm { provider, preset: preset() }
                 },
             }
         }
@@ -679,9 +774,19 @@ fn PageSignIn(provider: &'static Provider, oauth: &'static OAuth) -> Element {
 
 /// Adresse et mot de passe. Pour une autre boîte, le serveur se trouve seul ou se règle à la main.
 #[component]
-fn ConnectForm(known: Option<Address>, provider: Option<&'static Provider>) -> Element {
+fn ConnectForm(
+    known: Option<Address>,
+    provider: Option<&'static Provider>,
+    preset: Option<RememberedBox>,
+) -> Element {
     let mut state = use_context::<State>();
-    let mut address = use_signal(|| known.as_ref().map(ToString::to_string).unwrap_or_default());
+    let mut address = use_signal(|| {
+        known
+            .as_ref()
+            .or(preset.as_ref().map(|p| &p.address))
+            .map(ToString::to_string)
+            .unwrap_or_default()
+    });
     let mut password = use_signal(String::new);
     let receiver = use_server_input(false);
     let sender = use_server_input(true);
@@ -690,6 +795,23 @@ fn ConnectForm(known: Option<Address>, provider: Option<&'static Provider>) -> E
     let mut mistake = use_signal(|| None::<String>);
 
     use_drop(move || state.attempt.set(Attempt::Idle));
+    // Boîte reprise du compte : ses serveurs réglés à la main reviennent.
+    let restored = preset.clone();
+    use_hook(move || {
+        if provider.is_none()
+            && let Some(entry) = restored
+            && let Some(server) = &entry.server
+        {
+            receiver.fill(server);
+            if let Some(out) = &entry.sender {
+                sender.fill(out);
+            }
+            if let Some(login) = &server.username {
+                username.set(login.clone());
+            }
+            manual.set(true);
+        }
+    });
     use_effect(move || {
         if let Attempt::Failed(ConnectError::ServerNeeded(found)) = &*state.attempt.read() {
             if let Some(server) = found {
@@ -763,6 +885,7 @@ fn ConnectForm(known: Option<Address>, provider: Option<&'static Provider>) -> E
             if !is_known {
                 input {
                     r#type: "text",
+                    initial_value: "{address.peek()}",
                     inputmode: "email",
                     autocapitalize: "off",
                     autocomplete: "off",

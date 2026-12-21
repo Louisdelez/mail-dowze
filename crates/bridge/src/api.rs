@@ -25,33 +25,58 @@ use crate::Shared;
 type Body = BoxBody<Bytes, Infallible>;
 
 /// Les pages de l'app web, livrées avec Mail Dowze.
-const FILES: &[(&str, &str, &str)] = &[
+const FILES: &[(&str, &str, &[u8])] = &[
     (
         "/",
         "text/html; charset=utf-8",
-        include_str!("web/index.html"),
+        include_bytes!("web/index.html"),
     ),
     (
         "/app.js",
         "text/javascript; charset=utf-8",
-        include_str!("web/app.js"),
+        include_bytes!("web/app.js"),
+    ),
+    (
+        "/relais.js",
+        "text/javascript; charset=utf-8",
+        include_bytes!("web/relais.js"),
     ),
     (
         "/style.css",
         "text/css; charset=utf-8",
-        include_str!("web/style.css"),
+        include_bytes!("web/style.css"),
     ),
     (
         "/sw.js",
         "text/javascript; charset=utf-8",
-        include_str!("web/sw.js"),
+        include_bytes!("web/sw.js"),
     ),
     (
         "/manifest.webmanifest",
         "application/manifest+json",
-        include_str!("web/manifest.webmanifest"),
+        include_bytes!("web/manifest.webmanifest"),
     ),
-    ("/icon.svg", "image/svg+xml", include_str!("web/icon.svg")),
+    ("/icon.svg", "image/svg+xml", include_bytes!("web/icon.svg")),
+    (
+        "/icon-192.png",
+        "image/png",
+        include_bytes!("web/icon-192.png"),
+    ),
+    (
+        "/icon-512.png",
+        "image/png",
+        include_bytes!("web/icon-512.png"),
+    ),
+    (
+        "/icon-maskable-512.png",
+        "image/png",
+        include_bytes!("web/icon-maskable-512.png"),
+    ),
+    (
+        "/apple-touch-icon.png",
+        "image/png",
+        include_bytes!("web/apple-touch-icon.png"),
+    ),
 ];
 
 /// Au-delà, une demande est refusée sans être lue.
@@ -66,7 +91,7 @@ pub async fn handle(
     let mut response = match (&method, path.as_str()) {
         (&Method::GET, _) if FILES.iter().any(|(p, ..)| *p == path) => {
             let (_, kind, content) = FILES.iter().find(|(p, ..)| *p == path).unwrap();
-            reply(StatusCode::OK, kind, Bytes::from_static(content.as_bytes()))
+            reply(StatusCode::OK, kind, Bytes::from_static(content))
         }
         (&Method::POST, "/api/appairer") => pair(&shared, request).await,
         (_, p) if p.starts_with("/api/") => {
@@ -143,92 +168,103 @@ async fn api(
     path: &str,
     request: Request<Incoming>,
 ) -> Response<Body> {
+    if (&method, path) == (&Method::GET, "/api/evenements") {
+        // Le téléphone relit les conversations à chaque signal.
+        let changes = BroadcastStream::new(shared.changes.subscribe())
+            .map(|_| Ok::<_, Infallible>(Frame::data(Bytes::from_static(b"data: nouveau\n\n"))));
+        let opening = futures_util::stream::once(async {
+            Ok::<_, Infallible>(Frame::data(Bytes::from_static(b": ouvert\n\n")))
+        });
+        let body = BodyExt::boxed(StreamBody::new(opening.chain(changes)));
+        let mut response = Response::new(body);
+        response.headers_mut().insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("text/event-stream"),
+        );
+        return response;
+    }
+    let query = request.uri().query().unwrap_or_default().to_owned();
+    let body = if method == Method::POST {
+        match read::<Value>(request).await {
+            Some(body) => body,
+            None => return error(StatusCode::BAD_REQUEST, "Demande illisible."),
+        }
+    } else {
+        Value::Null
+    };
+    let (status, value) = answer(shared, method.as_str(), path, &query, body);
+    let status = StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+    reply(status, "application/json", Bytes::from(value.to_string()))
+}
+
+/// Réponse à une demande du téléphone, qu'elle arrive par le Wi-Fi ou par le relais chiffré.
+pub(crate) fn answer(
+    shared: &Shared,
+    method: &str,
+    path: &str,
+    query: &str,
+    body: Value,
+) -> (u16, Value) {
+    let refused = |status: u16, text: &str| (status, json!({ "erreur": text }));
     match (method, path) {
-        (Method::GET, "/api/conversations") => json_reply(conversations(&shared.inbox())),
-        (Method::GET, "/api/conversation") => {
-            let key = request.uri().query().and_then(|q| {
-                q.split('&')
-                    .find_map(|p| p.strip_prefix("cle="))
-                    .and_then(decode_key)
-            });
+        ("GET", "/api/conversations") => (200, conversations(&shared.inbox())),
+        ("GET", "/api/conversation") => {
+            let key = query
+                .split('&')
+                .find_map(|p| p.strip_prefix("cle="))
+                .and_then(decode_key);
             let inbox = shared.inbox();
             match key.and_then(|key| inbox.conversation(&key).map(|v| (key, v))) {
-                Some((key, view)) => json_reply(conversation(&inbox, &key, &view)),
-                None => error(StatusCode::NOT_FOUND, "Conversation introuvable."),
+                Some((key, view)) => (200, conversation(&inbox, &key, &view)),
+                None => refused(404, "Conversation introuvable."),
             }
         }
-        (Method::POST, "/api/lire") => {
-            #[derive(Deserialize)]
-            struct Asked {
-                cle: String,
-            }
-            let Some(key) = read::<Asked>(request)
-                .await
-                .and_then(|a| decode_key(&a.cle))
-            else {
-                return error(StatusCode::BAD_REQUEST, "Demande illisible.");
+        ("POST", "/api/lire") => {
+            let Some(key) = body["cle"].as_str().and_then(decode_key) else {
+                return refused(400, "Demande illisible.");
             };
             let read = shared.inbox().mark_read(&key);
             if !read.is_empty() {
                 let _ = shared.commands.send(Command::MarkRead(read));
                 shared.changed();
             }
-            json_reply(json!({}))
+            (200, json!({}))
         }
-        (Method::POST, "/api/envoyer") => {
-            #[derive(Deserialize)]
-            struct Asked {
-                cle: String,
-                texte: String,
-            }
-            let Some(asked) = read::<Asked>(request).await else {
-                return error(StatusCode::BAD_REQUEST, "Demande illisible.");
+        ("POST", "/api/envoyer") => {
+            let (Some(key), Some(text)) = (
+                body["cle"].as_str().and_then(decode_key),
+                body["texte"].as_str().map(|t| t.trim().to_owned()),
+            ) else {
+                return refused(400, "Demande illisible.");
             };
-            let text = asked.texte.trim().to_owned();
-            let key = decode_key(&asked.cle);
-            let outgoing = key.and_then(|key| {
+            let outgoing = {
                 let inbox = shared.inbox();
-                let view = inbox.conversation(&key)?;
-                let account = view
-                    .last
-                    .as_ref()
-                    .map(|m| m.account.clone())
-                    .or_else(|| shared.accounts().first().cloned())?;
-                (!view.recipients.is_empty() && !text.is_empty()).then(|| Outgoing {
-                    account,
-                    to: view.recipients.clone(),
-                    unproven: matches!(key, ConversationKey::Unproven(_)),
-                    follows: view.last.as_ref().map(|m| m.id),
-                    quote: None,
-                    text,
-                    files: Vec::new(),
+                inbox.conversation(&key).and_then(|view| {
+                    let account = view
+                        .last
+                        .as_ref()
+                        .map(|m| m.account.clone())
+                        .or_else(|| shared.accounts().first().cloned())?;
+                    (!view.recipients.is_empty() && !text.is_empty()).then(|| Outgoing {
+                        account,
+                        to: view.recipients.clone(),
+                        unproven: matches!(key, ConversationKey::Unproven(_)),
+                        follows: view.last.as_ref().map(|m| m.id),
+                        quote: None,
+                        text,
+                        files: Vec::new(),
+                    })
                 })
-            });
+            };
             match outgoing {
                 Some(outgoing) => {
                     let _ = shared.commands.send(Command::Send(outgoing));
-                    json_reply(json!({}))
+                    (200, json!({}))
                 }
-                None => error(StatusCode::BAD_REQUEST, "Ce message ne peut pas partir."),
+                None => refused(400, "Ce message ne peut pas partir."),
             }
         }
-        (Method::GET, "/api/evenements") => {
-            // Le téléphone relit les conversations à chaque signal.
-            let changes = BroadcastStream::new(shared.changes.subscribe()).map(|_| {
-                Ok::<_, Infallible>(Frame::data(Bytes::from_static(b"data: nouveau\n\n")))
-            });
-            let opening = futures_util::stream::once(async {
-                Ok::<_, Infallible>(Frame::data(Bytes::from_static(b": ouvert\n\n")))
-            });
-            let body = BodyExt::boxed(StreamBody::new(opening.chain(changes)));
-            let mut response = Response::new(body);
-            response.headers_mut().insert(
-                header::CONTENT_TYPE,
-                HeaderValue::from_static("text/event-stream"),
-            );
-            response
-        }
-        _ => error(StatusCode::NOT_FOUND, "Demande inconnue."),
+        _ => refused(404, "Demande inconnue."),
     }
 }
 

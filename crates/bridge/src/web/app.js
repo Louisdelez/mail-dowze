@@ -8,7 +8,11 @@ const BADGE =
 const PEOPLE =
   '<svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true"><path fill="#fff" d="M9 11.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zm7.5 0a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM2 19c0-3.3 3.1-5.5 7-5.5s7 2.2 7 5.5v.5H2zm15.5.5V19c0-1.7-.7-3.2-1.9-4.3 3.2.1 6.4 1.8 6.4 4.4v.4z"/></svg>';
 
+// Ouverte depuis dmail.dowze.ch : par le compte et le relais chiffré. Sinon : par le Wi-Fi.
+const RELAIS = location.pathname.startsWith('/app/') && typeof Relais !== 'undefined';
 let token = localStorage.getItem('jeton');
+let computer = localStorage.getItem('ordinateur');
+let banner = '';
 let open = null; // clé de la conversation affichée
 let events = null;
 let section = 'conversations';
@@ -18,6 +22,7 @@ function esc(text) {
 }
 
 async function call(path, body) {
+  if (RELAIS) return Relais.call(path, body);
   const options = { headers: { Authorization: 'Bearer ' + token } };
   if (body) {
     options.method = 'POST';
@@ -111,7 +116,8 @@ async function showList() {
   const title = { conversations: 'Messages', demandes: 'Demandes', archivees: 'Archivées' }[section];
   app.innerHTML = `
     ${section === 'conversations' ? `<h1 class="big">${title}</h1>` : `<header><button class="back">‹ Retour</button><h1>${title}</h1><span class="spacer"></span></header>`}
-    ${location.protocol === 'http:' && !['localhost', '127.0.0.1'].includes(location.hostname) ? '<p class="warning">Connexion non chiffrée : à n’utiliser que chez toi.</p>' : ''}
+    ${!RELAIS && location.protocol === 'http:' && !['localhost', '127.0.0.1'].includes(location.hostname) ? '<p class="warning">Connexion non chiffrée : à n’utiliser que chez toi.</p>' : ''}
+    ${banner ? `<p class="warning" role="status">${esc(banner)}</p>` : ''}
     <ul class="list">
       ${section === 'conversations' && requests ? `<li><button class="row" data-section="demandes"><span class="row-text"><span class="row-top"><strong>Demandes</strong><small>${requests} ›</small></span></span></button></li>` : ''}
       ${shown
@@ -213,6 +219,7 @@ async function showThread(key, keepDraft) {
 // Nouveautés envoyées par le PC
 
 function listen() {
+  if (RELAIS) return;
   events?.close();
   events = new EventSource('/api/evenements?jeton=' + encodeURIComponent(token));
   let pending = null;
@@ -227,11 +234,127 @@ function listen() {
   };
 }
 
+function refresh() {
+  if (open) {
+    const field = app.querySelector('textarea');
+    showThread(open, field ? field.value : '');
+  } else showList();
+}
+
 function start() {
+  if (RELAIS) return startRelay();
   if (!token) return showPairing();
   showList();
   listen();
 }
 
-if ('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('/sw.js').catch(() => {});
+// Par le compte et le relais
+
+async function account() {
+  const answer = await fetch('/api/compte', { credentials: 'same-origin' });
+  if (answer.status === 401) return null;
+  if (!answer.ok) throw new Error('Le serveur Mail Dowze ne répond pas.');
+  return answer.json();
+}
+
+async function startRelay() {
+  const toPair = Relais.takePending();
+  let me;
+  try {
+    me = await account();
+  } catch (error) {
+    app.innerHTML = `<div class="pair"><h1>Mail Dowze</h1><p class="error">${esc(error.message)}</p><button class="prominent" type="button">Réessayer</button></div>`;
+    app.querySelector('button').addEventListener('click', startRelay);
+    return;
+  }
+  if (!me) return showSignIn(toPair);
+  const known = Relais.pairings();
+  const computers = me.ordinateurs.filter((c) => known[c.id]);
+  if (toPair) computer = toPair.computer;
+  else if (!computers.some((c) => c.id === computer)) computer = computers[0]?.id || null;
+  if (!computer) return showLink();
+  const name = me.ordinateurs.find((c) => c.id === computer)?.nom || 'ton ordinateur';
+  banner = `Connexion à ${name}…`;
+  app.innerHTML = `<p class="soft centre">${esc(banner)}</p>`;
+  let listed = false;
+  Relais.connect(computer, toPair, {
+    onState(state) {
+      banner = {
+        absent: `${name} est éteint ou Mail Dowze y est fermé. Tes messages reviendront dès qu’il sera allumé.`,
+        coupe: 'Connexion coupée, nouvel essai…',
+        ouvert: '',
+        present: `Connexion à ${name}…`,
+      }[state];
+      if (state === 'ouvert') {
+        listed = true;
+        refresh();
+      } else if (listed && !open) showList();
+      else if (!listed) app.innerHTML = `<p class="soft centre">${esc(banner)}</p>`;
+    },
+    onEvent: () => {
+      clearTimeout(window.pendingRefresh);
+      window.pendingRefresh = setTimeout(refresh, 250);
+    },
+    onRefused: (reason) => showLink(reason),
+  });
+}
+
+function showSignIn(toPair, problem, creating) {
+  app.innerHTML = `
+    <form class="pair">
+      <h1>Mail Dowze</h1>
+      <p class="soft">${creating ? 'Crée ton compte Mail Dowze.' : 'Connecte-toi avec ton compte Mail Dowze.'}</p>
+      ${creating ? '<input class="field" name="nom" autocomplete="name" placeholder="Ton nom" aria-label="Ton nom">' : ''}
+      <input class="field" name="email" type="email" autocomplete="username" placeholder="Adresse e-mail" aria-label="Adresse e-mail" required>
+      <input class="field" name="motDePasse" type="password" autocomplete="${creating ? 'new-password' : 'current-password'}" placeholder="Mot de passe${creating ? ' (10 caractères au moins)' : ''}" aria-label="Mot de passe" required>
+      <button class="prominent" type="submit">${creating ? 'Créer mon compte' : 'Se connecter'}</button>
+      <button class="link" type="button">${creating ? 'J’ai déjà un compte' : 'Créer un compte'}</button>
+      <p class="error" role="alert">${esc(problem || '')}</p>
+    </form>`;
+  const form = app.querySelector('form');
+  form.querySelector('.link').addEventListener('click', () => showSignIn(toPair, '', !creating));
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const data = Object.fromEntries(new FormData(form));
+    form.querySelector('[type=submit]').disabled = true;
+    try {
+      const answer = await fetch(creating ? '/api/inscription' : '/api/connexion', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(data),
+      });
+      const json = await answer.json();
+      if (!answer.ok) throw new Error(json.erreur);
+      startRelay();
+    } catch (error) {
+      showSignIn(toPair, error.message || 'Le serveur ne répond pas.', creating);
+    }
+  });
+}
+
+function showLink(problem) {
+  app.innerHTML = `
+    <form class="pair">
+      <h1>Associer ce téléphone</h1>
+      <p class="soft">Sur ton ordinateur, ouvre Mail Dowze → Gérer les boîtes → Réglages → Accès depuis le téléphone → <strong>Associer un téléphone</strong>, puis scanne le QR code avec l’appareil photo.</p>
+      <p class="soft">Sur un autre ordinateur : colle ici le lien affiché sous le QR code.</p>
+      <input class="field" name="lien" placeholder="Lien d’association" aria-label="Lien d’association" autocomplete="off">
+      <button class="prominent" type="submit">Associer</button>
+      <p class="error" role="alert">${esc(problem || '')}</p>
+      <a class="link" href="/compte/">Mon compte</a>
+    </form>`;
+  const form = app.querySelector('form');
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const link = Relais.readLink(form.querySelector('input').value);
+    if (!link) {
+      form.querySelector('.error').textContent = 'Ce lien n’est pas un lien d’association Mail Dowze.';
+      return;
+    }
+    sessionStorage.setItem('associer', JSON.stringify(link));
+    startRelay();
+  });
+}
+
+if ('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('sw.js').catch(() => {});
 start();
