@@ -30,7 +30,8 @@ fn pick(release: &Value) -> Value {
     json!({
         "version": release["tag_name"],
         "page": release["html_url"],
-        "mac": find(&|n| n.ends_with(".dmg")),
+        "mac": find(&|n| n.ends_with(".dmg") && !n.contains("x86_64")),
+        "mac_intel": find(&|n| n.ends_with("-x86_64.dmg")),
         "windows": find(&|n| n.ends_with(".exe")),
         "linux": find(&|n| n.ends_with(".deb")),
     })
@@ -85,12 +86,19 @@ mod tests {
             "html_url": "https://github.com/Louisdelez/mail-dowze/releases/tag/v0.2.0",
             "assets": [
                 { "name": "Mail-Dowze-0.2.0-mac-arm64.dmg", "browser_download_url": "https://github.com/Louisdelez/mail-dowze/releases/download/v0.2.0/Mail-Dowze-0.2.0-mac-arm64.dmg" },
+                { "name": "Mail-Dowze-0.2.0-mac-x86_64.dmg", "browser_download_url": "https://github.com/Louisdelez/mail-dowze/releases/download/v0.2.0/Mail-Dowze-0.2.0-mac-x86_64.dmg" },
                 { "name": "Mail Dowze_0.2.0_x64-setup.exe", "browser_download_url": "https://ailleurs.example/piege.exe" },
             ],
         });
         let picked = pick(&release);
         assert_eq!(picked["version"], "v0.2.0");
-        assert!(picked["mac"].as_str().unwrap().ends_with(".dmg"));
+        assert!(picked["mac"].as_str().unwrap().ends_with("-arm64.dmg"));
+        assert!(
+            picked["mac_intel"]
+                .as_str()
+                .unwrap()
+                .ends_with("-x86_64.dmg")
+        );
         assert!(picked["windows"].is_null());
         assert!(picked["linux"].is_null());
     }

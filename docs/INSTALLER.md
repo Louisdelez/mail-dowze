@@ -4,7 +4,8 @@ Les installateurs sont fabriqués par GitHub sur un vrai Mac, un vrai Windows et
 
 | Système | Fichier | Remarque |
 |---|---|---|
-| macOS 11 et plus | `Mail-Dowze-<version>-mac-<arch>.dmg` | glisser l'app dans Applications |
+| macOS 11 et plus, puce Apple (M1, M2…) | `Mail-Dowze-<version>-mac-arm64.dmg` | glisser l'app dans Applications |
+| macOS 11 et plus, processeur Intel | `Mail-Dowze-<version>-mac-x86_64.dmg` | glisser l'app dans Applications |
 | Windows 10 et 11 | `Mail Dowze_<version>_x64-setup.exe` | installe pour l'utilisateur, sans droits d'administrateur |
 | Ubuntu 22.04 et plus, Debian 12 et plus | `mail-dowze_<version>_amd64.deb` | `sudo apt install ./mail-dowze_*.deb` |
 
