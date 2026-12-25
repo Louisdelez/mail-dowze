@@ -13,7 +13,7 @@ La liste contient 116 entreprises et 165 domaines, vérifiés dans le DNS public
 
 - la clé publique est dans l'app (`crates/core/data/marques.cle`) ;
 - la signature est dans `crates/core/data/marques.sig` ;
-- la clé privée n'est **pas** dans le projet. Elle est gardée par le propriétaire du projet, hors du dépôt (`~/.config/mail-dowze/cle-marques` sur sa machine).
+- la clé privée n'est **pas** dans le projet. Elle est gardée par le propriétaire du projet, dans un dossier à part, hors du dépôt.
 
 Une liste modifiée, même d'un seul caractère, est refusée. Si la personne a laissé « Chercher les nouvelles versions et entreprises vérifiées » activé, l'app télécharge une fois par jour la liste publiée sur GitHub, vérifie sa signature et ne la garde que si son numéro (`version`) est plus grand que celui de la liste en place.
 
@@ -24,7 +24,7 @@ Une liste modifiée, même d'un seul caractère, est refusée. Si la personne a 
 3. Signer :
 
 ```bash
-cargo run -p maildowze-core --example signer-marques -- ~/.config/mail-dowze/cle-marques
+cargo run -p maildowze-core --example signer-marques -- <chemin de la clé>
 ```
 
 4. Faire passer les essais, puis publier : les apps installées reçoivent la nouvelle liste dans la journée.
